@@ -1,0 +1,1391 @@
+#!/usr/bin/env python3
+"""«Шпион» — локальная игра для компании по Wi-Fi.
+
+Запуск:
+    python3 server.py            # порт 8080 (если занят — попробует следующие)
+    python3 server.py --port 9000
+
+Телефоны в той же Wi-Fi сети открывают адрес, который напечатает сервер.
+Сторонние зависимости не нужны — только стандартная библиотека Python 3.8+.
+"""
+
+import argparse
+import json
+import os
+import queue
+import random
+import re
+import secrets
+import socket
+import sys
+import threading
+import time
+import traceback
+from collections import Counter
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PUBLIC_DIR = os.path.join(BASE_DIR, "public")
+
+# ============================================================
+#  КОНТЕНТ: ТЕМЫ И СЛОВА
+# ============================================================
+
+PACKS = [
+    {
+        "id": "tiktok",
+        "title": "Мемы из ТикТока",
+        "emoji": "📱",
+        "description": "Скибиди, брейнрот и свежие тренды",
+        "words": [
+            "Скибиди туалет",
+            "Тралалеро Тралала",
+            "Бомбардиро Крокодило",
+            "Тунг-тунг-тунг Саур",
+            "Лирили Ларила",
+            "Капучино Ассасино",
+            "Балерина Капучино",
+            "Чипи чипи чапа чапа",
+            "Брр Брр Патапим",
+            "Сигма бой",
+            "Чилл Гай",
+            "6-7",
+            "АУФ",
+            "Мьюинг",
+            "Ризз",
+            "Скуф",
+            "Квадробер",
+            "Гигачад",
+            "Огайо",
+            "Итальянский брейнрот",
+            "Советский брейнрот",
+            "Хомяк-кликер",
+            "Балди",
+            "Салам алейкум",
+            "Куриный жокей",
+            "Теория аэропорта",
+            "Стать китайцем",
+            "2026 — новые 2016",
+            "Увядшая роза",
+            "Мужчина или медведь",
+        ],
+    },
+    {
+        "id": "marvel",
+        "title": "Марвел",
+        "emoji": "🦸",
+        "description": "Герои и злодеи Marvel",
+        "words": [
+            "Человек-паук",
+            "Железный человек",
+            "Капитан Америка",
+            "Тор",
+            "Халк",
+            "Чёрная вдова",
+            "Соколиный глаз",
+            "Ник Фьюри",
+            "Доктор Стрэндж",
+            "Чёрная Пантера",
+            "Шури",
+            "Алая Ведьма",
+            "Вижн",
+            "Зимний солдат",
+            "Локи",
+            "Танос",
+            "Грут",
+            "Ракета",
+            "Звёздный Лорд",
+            "Гамора",
+            "Дракс",
+            "Небула",
+            "Мантис",
+            "Доктор Осьминог",
+            "Зелёный гоблин",
+            "Веном",
+            "Карнаж",
+            "Магнето",
+            "Профессор Икс",
+            "Росомаха",
+            "Дэдпул",
+            "Капитан Марвел",
+            "Мисс Марвел",
+            "Один",
+            "Хела",
+            "Киллмонгер",
+            "Красный Череп",
+            "Майлз Моралес",
+            "Гвен-паук",
+            "Шан-Чи",
+            "Доктор Дум",
+            "Галактус",
+            "Серебряный Сёрфер",
+            "Призрачный гонщик",
+            "Блэйд",
+            "Человек-муравей",
+            "Оса",
+            "Лунный рыцарь",
+            "Агата",
+        ],
+    },
+    {
+        "id": "pop",
+        "title": "Поп-культура",
+        "emoji": "🎬",
+        "description": "Кино, сериалы, игры и мультфильмы",
+        "words": [
+            "Гарри Поттер",
+            "Гермиона Грейнджер",
+            "Волан-де-Морт",
+            "Альбус Дамблдор",
+            "Шрек",
+            "Кот в сапогах",
+            "Барби",
+            "Кен",
+            "Уэнсдэй Аддамс",
+            "Джокер",
+            "Бэтмен",
+            "Супермен",
+            "Чудо-женщина",
+            "Харли Квинн",
+            "Губка Боб",
+            "Патрик Стар",
+            "Гомер Симпсон",
+            "Барт Симпсон",
+            "Питер Гриффин",
+            "Стьюи Гриффин",
+            "Рик Санчез",
+            "Морти Смит",
+            "Билл Шифр",
+            "Диппер Пайнс",
+            "Стив из Minecraft",
+            "Крипер",
+            "Херобрин",
+            "Эндермен",
+            "Амонг Ас",
+            "Джон Уик",
+            "Терминатор",
+            "Рокки",
+            "Джек Воробей",
+            "Форрест Гамп",
+            "Геральт из Ривии",
+            "Паймон",
+            "Кратос",
+            "Лара Крофт",
+            "Соник",
+            "Пикачу",
+            "Марио",
+            "Луиджи",
+            "Боузер",
+            "Йоши",
+            "Дарт Вейдер",
+            "Грогу",
+            "Голлум",
+            "Гэндальф",
+            "Шелдон Купер",
+            "Мистер Бист",
+        ],
+    },
+    {
+        "id": "russian",
+        "title": "Русские хиты",
+        "emoji": "🎭",
+        "description": "Любимые фильмы, мультики и сериалы",
+        "words": [
+            "Ирония судьбы",
+            "Иван Васильевич меняет профессию",
+            "Бриллиантовая рука",
+            "Джентльмены удачи",
+            "Кавказская пленница",
+            "Операция «Ы»",
+            "Служебный роман",
+            "Любовь и голуби",
+            "Белое солнце пустыни",
+            "Место встречи изменить нельзя",
+            "Семнадцать мгновений весны",
+            "Ну, погоди!",
+            "Винни-Пух",
+            "Карлсон",
+            "Буратино",
+            "Кот Матроскин",
+            "Чебурашка",
+            "Крокодил Гена",
+            "Старуха Шапокляк",
+            "Маша и Медведь",
+            "Смешарики",
+            "Фиксики",
+            "Три богатыря",
+            "Папины дочки",
+            "Моя прекрасная няня",
+            "Универ",
+            "Реальные пацаны",
+            "Кухня",
+            "Мажор",
+            "Полицейский с Рублёвки",
+            "Физрук",
+            "Ералаш",
+            "Гостья из будущего",
+            "Приключения Электроника",
+            "Бригада",
+            "Брат",
+            "Жмурки",
+            "Карнавальная ночь",
+            "Чародеи",
+            "Морозко",
+            "Формула любви",
+            "Собачье сердце",
+            "Мастер и Маргарита",
+            "Двенадцать стульев",
+            "Ёлки",
+            "Это фиаско, братан",
+            "Давай, до свидания",
+        ],
+    },
+]
+
+PACKS_BY_ID = {pack["id"]: pack for pack in PACKS}
+PACKS_META = [
+    {
+        "id": pack["id"],
+        "title": pack["title"],
+        "emoji": pack["emoji"],
+        "description": pack["description"],
+        "count": len(pack["words"]),
+    }
+    for pack in PACKS
+]
+
+# ============================================================
+#  КОНСТАНТЫ И СОСТОЯНИЕ
+# ============================================================
+
+ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ"  # без I и O — чтобы не путать
+ROOM_CODE_LEN = 4
+MIN_PLAYERS = 3
+MAX_PLAYERS = 12
+NAME_MAX = 16
+DISCUSS_OPTIONS = (120, 180, 300)
+SPY_GUESS_SECONDS = 30
+HEARTBEAT_SECONDS = 5
+ROOM_IDLE_SECONDS = 30 * 60
+ROOM_MAX_AGE_SECONDS = 6 * 3600
+CHAT_MAX_LEN = 300
+CHAT_HISTORY_LIMIT = 150
+CHAT_VIEW_LIMIT = 60
+
+ROOMS = {}
+ROOMS_LOCK = threading.RLock()
+
+LAN_IPS = []
+SERVER_PORT = int(os.environ.get("PORT", "8080"))
+PUBLIC_URL_ENV = os.environ.get("PUBLIC_URL", "").strip()
+
+
+class ActionError(Exception):
+    """Ошибка действия, которую можно показать игроку."""
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def is_usable_lan_ip(ip):
+    if not ip or ip.startswith("127.") or ip.startswith("169.254."):
+        return False
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        first, second = int(parts[0]), int(parts[1])
+    except ValueError:
+        return False
+    # 198.18.0.0/15 — тестовый диапазон, его часто занимают VPN/прокси (Clash TUN и т.п.)
+    if first == 198 and second in (18, 19):
+        return False
+    return True
+
+
+def detect_lan_ips():
+    ips = []
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            if is_usable_lan_ip(ip) and ip not in ips:
+                ips.append(ip)
+        finally:
+            s.close()
+    except OSError:
+        pass
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if is_usable_lan_ip(ip) and ip not in ips:
+                ips.append(ip)
+    except OSError:
+        pass
+    return ips
+
+
+def public_lan_url():
+    if PUBLIC_URL_ENV:
+        return PUBLIC_URL_ENV.rstrip("/")
+    if LAN_IPS and SERVER_PORT:
+        return f"http://{LAN_IPS[0]}:{SERVER_PORT}"
+    return None
+
+
+# ============================================================
+#  КОМНАТА
+# ============================================================
+
+
+class Room:
+    def __init__(self, code, host_id, host_name):
+        self.code = code
+        self.host_id = host_id
+        self.players = {}
+        self.order = []
+        self.clients = {}  # player_id -> [queue.Queue]
+        self.phase = "lobby"
+        self.round = 0
+        self.packs = [pack["id"] for pack in PACKS]
+        self.discuss_seconds = 180
+        self.secret = None
+        self.spy_id = None
+        self.roles_ready = set()
+        self.round_order = []
+        self.phase_end_at = None
+        self.votes = {}
+        self.accused_id = None
+        self.guess_options = []
+        self.guess_choice = None
+        self.guess_correct = None
+        self.guess_timed_out = False
+        self.outcome = None
+        self.deltas = {}
+        self.timer = None
+        self.timer_seq = 0
+        self.last_spy_id = None
+        self.recent_words = []
+        self.chat = []
+        self.chat_seq = 0
+        self.created_at = time.time()
+        self.last_activity = time.time()
+        self.add_player(host_id, host_name)
+
+    def add_player(self, pid, name):
+        self.players[pid] = {"id": pid, "name": name, "score": 0}
+        self.order.append(pid)
+
+    def is_online(self, pid):
+        return bool(self.clients.get(pid))
+
+
+def is_online(room, pid):
+    return room.is_online(pid)
+
+
+def online_ids(room):
+    return [pid for pid in room.order if room.is_online(pid)]
+
+
+def new_player_id():
+    return secrets.token_urlsafe(9)
+
+
+def generate_room_code_locked():
+    for _ in range(1000):
+        code = "".join(secrets.choice(ROOM_ALPHABET) for _ in range(ROOM_CODE_LEN))
+        if code not in ROOMS:
+            return code
+    raise ActionError("Не удалось создать комнату. Попробуй ещё раз.")
+
+
+def normalize_code(raw):
+    if not isinstance(raw, str):
+        return ""
+    return raw.strip().upper()
+
+
+def sanitize_name(raw):
+    if not isinstance(raw, str):
+        return None
+    cleaned = "".join(ch for ch in raw if ch.isprintable())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned or len(cleaned) > NAME_MAX:
+        return None
+    return cleaned
+
+
+def name_taken(room, name, exclude_id=None):
+    needle = name.casefold()
+    for pid, player in room.players.items():
+        if pid == exclude_id:
+            continue
+        if player["name"].casefold() == needle:
+            return True
+    return False
+
+
+# ============================================================
+#  ТАЙМЕРЫ
+# ============================================================
+
+
+def cancel_room_timer_locked(room):
+    room.timer_seq += 1
+    if room.timer is not None:
+        try:
+            room.timer.cancel()
+        except Exception:
+            pass
+        room.timer = None
+
+
+def schedule_room_timer_locked(room, delay_seconds, callback):
+    cancel_room_timer_locked(room)
+    seq = room.timer_seq
+    code = room.code
+
+    def runner():
+        with ROOMS_LOCK:
+            r = ROOMS.get(code)
+            if r is None or r.timer_seq != seq:
+                return
+            r.timer = None
+            try:
+                callback(r)
+            except Exception:
+                traceback.print_exc()
+
+    timer = threading.Timer(delay_seconds, runner)
+    timer.daemon = True
+    room.timer = timer
+    timer.start()
+
+
+# ============================================================
+#  ПРЕДСТАВЛЕНИЕ СОСТОЯНИЯ ДЛЯ КОНКРЕТНОГО ИГРОКА
+# ============================================================
+
+
+def build_view(room, viewer_id):
+    players = []
+    for pid in room.order:
+        player = room.players.get(pid)
+        if not player:
+            continue
+        players.append(
+            {
+                "id": pid,
+                "name": player["name"],
+                "score": player["score"],
+                "online": room.is_online(pid),
+                "isHost": pid == room.host_id,
+            }
+        )
+
+    view = {
+        "type": "state",
+        "code": room.code,
+        "phase": room.phase,
+        "round": room.round,
+        "hostId": room.host_id,
+        "you": {"id": viewer_id, "isHost": viewer_id == room.host_id},
+        "players": players,
+        "serverNow": now_ms(),
+        "settings": {
+            "packs": list(room.packs),
+            "discussSeconds": room.discuss_seconds,
+        },
+        "packsMeta": PACKS_META,
+        "phaseEndsAt": room.phase_end_at,
+        "timerSeconds": {"discuss": room.discuss_seconds, "spyGuess": SPY_GUESS_SECONDS},
+    }
+
+    phase = room.phase
+
+    # Чат доступен в лобби, во время обсуждения/голосования и на экране результата.
+    # В ролях и во время последнего шанса шпиона история не отправляется.
+    if phase in ("lobby", "discuss", "voting", "result"):
+        view["chat"] = [dict(message) for message in room.chat[-CHAT_VIEW_LIMIT:]]
+
+    if phase in ("roles", "discuss", "voting", "spy_guess") and room.secret:
+        pack = PACKS_BY_ID[room.secret["pack_id"]]
+        if viewer_id == room.spy_id:
+            view["role"] = {
+                "isSpy": True,
+                "packId": pack["id"],
+                "packTitle": pack["title"],
+                "packEmoji": pack["emoji"],
+            }
+        else:
+            view["role"] = {
+                "isSpy": False,
+                "word": room.secret["word"],
+                "packId": pack["id"],
+                "packTitle": pack["title"],
+                "packEmoji": pack["emoji"],
+            }
+
+    if phase in ("roles", "discuss"):
+        view["roundOrder"] = [pid for pid in room.round_order if pid in room.players]
+
+    if phase == "roles":
+        view["readyIds"] = [pid for pid in room.order if pid in room.roles_ready]
+        view["youReady"] = viewer_id in room.roles_ready
+
+    if phase == "voting":
+        online = online_ids(room)
+        view["myVote"] = room.votes.get(viewer_id)
+        view["votersTotal"] = len(online)
+        view["votedCount"] = sum(1 for pid in online if pid in room.votes)
+        view["votedIds"] = [pid for pid in online if pid in room.votes]
+
+    if phase == "spy_guess":
+        view["accusedId"] = room.accused_id
+        view["youAreSpy"] = viewer_id == room.spy_id
+        if viewer_id == room.spy_id:
+            view["guessOptions"] = list(room.guess_options)
+
+    if phase == "result" and room.secret:
+        pack = PACKS_BY_ID[room.secret["pack_id"]]
+        view["result"] = {
+            "outcome": room.outcome,
+            "spyId": room.spy_id,
+            "word": room.secret["word"],
+            "packId": pack["id"],
+            "packTitle": pack["title"],
+            "packEmoji": pack["emoji"],
+            "votes": [
+                {"voterId": voter, "targetId": target}
+                for voter, target in room.votes.items()
+                if voter in room.players
+            ],
+            "accusedId": room.accused_id,
+            "guessChoice": room.guess_choice,
+            "guessCorrect": room.guess_correct,
+            "guessTimedOut": room.guess_timed_out,
+            "deltas": {
+                pid: delta
+                for pid, delta in room.deltas.items()
+                if pid in room.players
+            },
+        }
+
+    return view
+
+
+def send_event_to(room, pid, payload):
+    for q in room.clients.get(pid, []):
+        q.put(payload)
+
+
+def broadcast_locked(room):
+    for pid in list(room.clients.keys()):
+        queues = room.clients.get(pid)
+        if not queues:
+            continue
+        # Игрок мог быть исключён, пока его соединение ещё не закрылось.
+        if pid not in room.players:
+            continue
+        payload = build_view(room, pid)
+        for q in queues:
+            q.put(payload)
+
+
+# ============================================================
+#  ИГРОВАЯ ЛОГИКА (вызывать под ROOMS_LOCK)
+# ============================================================
+
+
+def pick_secret_locked(room):
+    items = []
+    for pack in PACKS:
+        if pack["id"] in room.packs:
+            for word in pack["words"]:
+                items.append((pack["id"], word))
+    if not items:
+        raise ActionError("Не выбрано ни одной темы для игры.")
+
+    recent = set(room.recent_words)
+    pool = [item for item in items if item[1] not in recent]
+    if not pool:
+        room.recent_words = []
+        pool = items
+    pack_id, word = random.choice(pool)
+    room.secret = {"word": word, "pack_id": pack_id}
+    room.recent_words.append(word)
+    if len(room.recent_words) > 30:
+        room.recent_words = room.recent_words[-30:]
+
+
+def start_round_locked(room):
+    cancel_room_timer_locked(room)
+    room.round += 1
+    pick_secret_locked(room)
+
+    candidates = list(room.order)
+    if len(candidates) > 1 and room.last_spy_id in candidates:
+        candidates = [pid for pid in candidates if pid != room.last_spy_id]
+    room.spy_id = random.choice(candidates)
+    room.last_spy_id = room.spy_id
+
+    order = list(room.order)
+    shift = random.randrange(len(order))
+    room.round_order = order[shift:] + order[:shift]
+
+    room.roles_ready = set()
+    room.votes = {}
+    room.accused_id = None
+    room.guess_options = []
+    room.guess_choice = None
+    room.guess_correct = None
+    room.guess_timed_out = False
+    room.outcome = None
+    room.deltas = {}
+    room.phase = "roles"
+    room.phase_end_at = None
+    room.chat = []
+
+
+def maybe_start_discussion_locked(room):
+    if room.phase != "roles":
+        return False
+    online = online_ids(room)
+    if len(online) < 2:
+        return False
+    if not all(pid in room.roles_ready for pid in online):
+        return False
+    room.phase = "discuss"
+    room.phase_end_at = now_ms() + room.discuss_seconds * 1000
+    schedule_room_timer_locked(room, room.discuss_seconds, on_discussion_timeout)
+    return True
+
+
+def transition_to_voting_locked(room):
+    cancel_room_timer_locked(room)
+    room.phase = "voting"
+    room.phase_end_at = None
+    room.votes = {}
+
+
+def finalize_votes_locked(room):
+    counts = Counter(room.votes.values())
+    if not counts:
+        room.accused_id = None
+        finish_round_locked(room, "spy_win_escape")
+        return
+
+    max_votes = max(counts.values())
+    top = [pid for pid, count in counts.items() if count == max_votes]
+    accused = top[0] if len(top) == 1 else None
+    room.accused_id = accused
+
+    if accused == room.spy_id:
+        pack = PACKS_BY_ID[room.secret["pack_id"]]
+        decoys = [word for word in pack["words"] if word != room.secret["word"]]
+        random.shuffle(decoys)
+        options = [room.secret["word"]] + decoys[:3]
+        random.shuffle(options)
+        room.guess_options = options
+        room.phase = "spy_guess"
+        room.phase_end_at = now_ms() + SPY_GUESS_SECONDS * 1000
+        schedule_room_timer_locked(room, SPY_GUESS_SECONDS, on_guess_timeout)
+    else:
+        finish_round_locked(room, "spy_win_escape")
+
+
+def maybe_finalize_votes_locked(room):
+    if room.phase != "voting":
+        return False
+    online = online_ids(room)
+    if not online:
+        return False
+    if not all(pid in room.votes for pid in online):
+        return False
+    finalize_votes_locked(room)
+    return True
+
+
+def finish_round_locked(room, outcome):
+    cancel_room_timer_locked(room)
+    room.phase = "result"
+    room.phase_end_at = None
+    room.outcome = outcome
+    deltas = {pid: 0 for pid in room.order}
+
+    if outcome == "locals_win":
+        for pid in room.order:
+            if pid != room.spy_id:
+                deltas[pid] += 1
+                room.players[pid]["score"] += 1
+    else:
+        deltas[room.spy_id] += 2
+        room.players[room.spy_id]["score"] += 2
+
+    room.deltas = deltas
+
+
+def on_discussion_timeout(room):
+    if room.phase != "discuss":
+        return
+    transition_to_voting_locked(room)
+    broadcast_locked(room)
+
+
+def on_guess_timeout(room):
+    if room.phase != "spy_guess":
+        return
+    room.phase_end_at = None
+    room.guess_choice = None
+    room.guess_correct = False
+    room.guess_timed_out = True
+    finish_round_locked(room, "locals_win")
+    broadcast_locked(room)
+
+
+def handle_player_offline_locked(room, pid):
+    """Игрок отключился: возможно, пора двигать раунд дальше."""
+    if room.phase == "roles":
+        maybe_start_discussion_locked(room)
+    elif room.phase == "voting":
+        maybe_finalize_votes_locked(room)
+
+
+def remove_player_locked(room, pid, notify=None):
+    if notify:
+        send_event_to(room, pid, {"type": notify})
+    room.clients.pop(pid, None)
+    room.players.pop(pid, None)
+    if pid in room.order:
+        room.order.remove(pid)
+    room.roles_ready.discard(pid)
+    room.votes.pop(pid, None)
+    if pid in room.round_order:
+        room.round_order.remove(pid)
+    room.deltas.pop(pid, None)
+
+
+def cancel_and_clear_round_locked(room):
+    cancel_room_timer_locked(room)
+    room.secret = None
+    room.spy_id = None
+    room.roles_ready = set()
+    room.round_order = []
+    room.phase_end_at = None
+    room.votes = {}
+    room.accused_id = None
+    room.guess_options = []
+    room.guess_choice = None
+    room.guess_correct = None
+    room.guess_timed_out = False
+    room.outcome = None
+    room.deltas = {}
+    room.chat = []
+
+
+def cleanup_rooms_locked():
+    now = time.time()
+    for code in list(ROOMS.keys()):
+        room = ROOMS[code]
+        has_clients = any(room.clients.values())
+        idle_dead = (not has_clients) and (now - room.last_activity > ROOM_IDLE_SECONDS)
+        old_dead = now - room.created_at > ROOM_MAX_AGE_SECONDS
+        if idle_dead or old_dead:
+            cancel_room_timer_locked(room)
+            for queues in room.clients.values():
+                for q in queues:
+                    q.put({"type": "closed", "reason": "expired"})
+            ROOMS.pop(code, None)
+
+
+# ============================================================
+#  ДЕЙСТВИЯ ИГРОКОВ (HTTP POST /api/action)
+# ============================================================
+
+
+def require_room_player_locked(payload):
+    code = normalize_code(payload.get("room"))
+    pid = payload.get("player")
+    if not code:
+        raise ActionError("Не указан код комнаты.")
+    room = ROOMS.get(code)
+    if room is None:
+        raise ActionError("Комната не найдена — возможно, её уже закрыли или сервер перезапускали.")
+    if not isinstance(pid, str) or pid not in room.players:
+        raise ActionError("Тебя нет в этой комнате. Войди заново по коду.")
+    room.last_activity = time.time()
+    return room, pid
+
+
+def require_host_locked(room, pid, message="Это действие доступно только хосту комнаты."):
+    if pid != room.host_id:
+        raise ActionError(message)
+
+
+def action_create_locked(payload):
+    name = sanitize_name(payload.get("name"))
+    if not name:
+        raise ActionError("Введи имя от 1 до 16 символов.")
+    code = generate_room_code_locked()
+    pid = new_player_id()
+    room = Room(code, pid, name)
+    ROOMS[code] = room
+    return {"ok": True, "room": code, "player": pid, "name": name, "host": True}
+
+
+def action_join_locked(payload):
+    code = normalize_code(payload.get("room"))
+    if len(code) != ROOM_CODE_LEN or any(ch not in ROOM_ALPHABET for ch in code):
+        raise ActionError("Код комнаты — 4 буквы. Проверь код на экране хоста.")
+    room = ROOMS.get(code)
+    if room is None:
+        raise ActionError("Комната не найдена. Проверь код комнаты.")
+    if room.phase != "lobby":
+        raise ActionError("Игра уже идёт. Попроси хоста завершить раунд — вход откроется в лобби.")
+    name = sanitize_name(payload.get("name"))
+    if not name:
+        raise ActionError("Введи имя от 1 до 16 символов.")
+    if name_taken(room, name):
+        raise ActionError("В комнате уже есть игрок с таким именем. Выбери другое.")
+    if len(room.order) >= MAX_PLAYERS:
+        raise ActionError(f"В комнате уже максимум игроков ({MAX_PLAYERS}).")
+
+    pid = new_player_id()
+    room.add_player(pid, name)
+    room.last_activity = time.time()
+    broadcast_locked(room)
+    return {"ok": True, "room": code, "player": pid, "name": name, "host": False}
+
+
+def action_set_packs_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Темы раунда выбирает хост.")
+    if room.phase != "lobby":
+        raise ActionError("Темы можно менять только в лобби.")
+    raw = payload.get("packs")
+    if not isinstance(raw, list):
+        raise ActionError("Некорректный список тем.")
+    chosen = {str(item) for item in raw if str(item) in PACKS_BY_ID}
+    if not chosen:
+        raise ActionError("Выбери хотя бы одну тему.")
+    room.packs = [pack["id"] for pack in PACKS if pack["id"] in chosen]
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_set_time_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Время обсуждения выбирает хост.")
+    if room.phase != "lobby":
+        raise ActionError("Время можно менять только в лобби.")
+    try:
+        seconds = int(payload.get("seconds"))
+    except (TypeError, ValueError):
+        raise ActionError("Некорректное время обсуждения.")
+    if seconds not in DISCUSS_OPTIONS:
+        raise ActionError("Можно выбрать 2, 3 или 5 минут обсуждения.")
+    room.discuss_seconds = seconds
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_start_game_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Игру запускает хост.")
+    if room.phase != "lobby":
+        raise ActionError("Игра уже началась.")
+    if len(room.order) < MIN_PLAYERS:
+        raise ActionError(f"Нужно хотя бы {MIN_PLAYERS} игрока, чтобы начать.")
+    offline = [room.players[p]["name"] for p in room.order if not room.is_online(p)]
+    if offline:
+        raise ActionError("Не все игроки в сети: " + ", ".join(offline) + ". Подожди или исключи их.")
+
+    for player in room.players.values():
+        player["score"] = 0
+    room.round = 0
+    room.last_spy_id = None
+    room.recent_words = []
+    start_round_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def sanitize_chat_text(raw):
+    if not isinstance(raw, str):
+        return None
+    # Переводим любые пробельные символы (включая переводы строк) в пробелы,
+    # убираем непечатаемые символы и схлопываем повторяющиеся пробелы.
+    spaced = "".join(" " if ch.isspace() else ch for ch in raw)
+    cleaned = "".join(ch for ch in spaced if ch.isprintable())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned or len(cleaned) > CHAT_MAX_LEN:
+        return None
+    return cleaned
+
+
+def action_chat_send_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase not in ("lobby", "discuss", "voting", "result"):
+        if room.phase == "roles":
+            raise ActionError("Чат откроется, когда начнётся обсуждение.")
+        raise ActionError("Сейчас чат недоступен — дождись конца последнего шанса шпиона.")
+    text = sanitize_chat_text(payload.get("text"))
+    if not text:
+        raise ActionError(f"Сообщение должно быть от 1 до {CHAT_MAX_LEN} символов.")
+
+    room.chat_seq += 1
+    message = {
+        "id": room.chat_seq,
+        "round": room.round,
+        "phase": room.phase,
+        "senderId": pid,
+        "senderName": room.players[pid]["name"],
+        "text": text,
+        "ts": now_ms(),
+    }
+    room.chat.append(message)
+    if len(room.chat) > CHAT_HISTORY_LIMIT:
+        room.chat = room.chat[-CHAT_HISTORY_LIMIT:]
+
+    broadcast_locked(room)
+    return {"ok": True, "message": message}
+
+
+def action_ready_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase != "roles":
+        return {"ok": True}
+    room.roles_ready.add(pid)
+    maybe_start_discussion_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_end_discussion_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase != "discuss":
+        raise ActionError("Обсуждение уже завершено.")
+    require_host_locked(room, pid, "Завершить обсуждение досрочно может только хост.")
+    transition_to_voting_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_vote_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase != "voting":
+        raise ActionError("Голосование уже завершено.")
+    target = payload.get("target")
+    if not isinstance(target, str) or target not in room.players:
+        raise ActionError("Игрок не найден.")
+    if target == pid:
+        raise ActionError("Нельзя голосовать за себя.")
+    room.votes[pid] = target
+    maybe_finalize_votes_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_spy_guess_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase != "spy_guess":
+        raise ActionError("Сейчас не время угадывать слово.")
+    if pid != room.spy_id:
+        raise ActionError("Слово угадывает только шпион.")
+    choice = payload.get("choice")
+    if choice is not None and choice not in room.guess_options:
+        raise ActionError("Такого варианта ответа нет.")
+    cancel_room_timer_locked(room)
+    room.phase_end_at = None
+    room.guess_choice = choice
+    room.guess_correct = bool(choice is not None and choice == room.secret["word"])
+    room.guess_timed_out = False
+    outcome = "spy_win_guess" if room.guess_correct else "locals_win"
+    finish_round_locked(room, outcome)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_next_round_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Следующий раунд запускает хост.")
+    if room.phase != "result":
+        raise ActionError("Сейчас не экран результатов.")
+    if len(room.order) < MIN_PLAYERS:
+        raise ActionError(f"Нужно хотя бы {MIN_PLAYERS} игрока, чтобы продолжить.")
+    offline = [room.players[p]["name"] for p in room.order if not room.is_online(p)]
+    if offline:
+        raise ActionError("Не все игроки в сети: " + ", ".join(offline) + ". Подожди, пока они вернутся.")
+    start_round_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_to_lobby_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Завершить игру может только хост.")
+    if room.phase != "result":
+        raise ActionError("Завершить игру можно только после раунда.")
+    cancel_and_clear_round_locked(room)
+    room.phase = "lobby"
+    room.round = 0
+    for player in room.players.values():
+        player["score"] = 0
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_kick_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Исключать игроков может только хост.")
+    if room.phase != "lobby":
+        raise ActionError("Исключать игроков можно только в лобби.")
+    target = payload.get("target")
+    if target == room.host_id:
+        raise ActionError("Хост не может исключить себя.")
+    if not isinstance(target, str) or target not in room.players:
+        raise ActionError("Игрок не найден.")
+    remove_player_locked(room, target, notify="kicked")
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_leave_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase not in ("lobby", "result"):
+        raise ActionError("Сейчас идёт раунд — дождись его окончания, чтобы выйти.")
+    if pid == room.host_id:
+        cancel_room_timer_locked(room)
+        for other_pid in list(room.clients.keys()):
+            send_event_to(room, other_pid, {"type": "closed", "reason": "host_left"})
+        ROOMS.pop(room.code, None)
+        return {"ok": True, "closed": True}
+
+    remove_player_locked(room, pid)
+    broadcast_locked(room)
+    return {"ok": True, "closed": False}
+
+
+ACTIONS = {
+    "create": action_create_locked,
+    "join": action_join_locked,
+    "set_packs": action_set_packs_locked,
+    "set_time": action_set_time_locked,
+    "start_game": action_start_game_locked,
+    "chat_send": action_chat_send_locked,
+    "ready": action_ready_locked,
+    "end_discussion": action_end_discussion_locked,
+    "vote": action_vote_locked,
+    "spy_guess": action_spy_guess_locked,
+    "next_round": action_next_round_locked,
+    "to_lobby": action_to_lobby_locked,
+    "kick": action_kick_locked,
+    "leave": action_leave_locked,
+}
+
+
+def handle_action(payload):
+    action = payload.get("action") if isinstance(payload, dict) else None
+    handler = ACTIONS.get(action)
+    if handler is None:
+        return {"ok": False, "error": "Неизвестное действие."}
+    try:
+        with ROOMS_LOCK:
+            cleanup_rooms_locked()
+            return handler(payload)
+    except ActionError as err:
+        return {"ok": False, "error": str(err)}
+    except Exception:
+        traceback.print_exc()
+        return {"ok": False, "error": "Что-то пошло не так на сервере. Попробуй ещё раз."}
+
+
+# ============================================================
+#  HTTP + SSE СЕРВЕР
+# ============================================================
+
+
+def sse_encode(payload):
+    return ("data: " + json.dumps(payload, ensure_ascii=False) + "\n\n").encode("utf-8")
+
+
+class Handler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=PUBLIC_DIR, **kwargs)
+
+    def log_message(self, fmt, *args):
+        # Не засоряем консоль каждым запросом; ошибки печатаем отдельно.
+        if os.environ.get("SPY_DEBUG"):
+            sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
+
+    def end_headers(self):
+        if getattr(self, "_static_no_cache", False):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+    def send_json(self, obj, status=200):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path == "/api/info":
+            info = {
+                "ok": True,
+                "lanUrl": public_lan_url(),
+                "lanUrls": [f"http://{ip}:{SERVER_PORT}" for ip in LAN_IPS],
+                "port": SERVER_PORT,
+            }
+            self.send_json(info)
+            return
+
+        if path == "/api/state":
+            qs = parse_qs(parsed.query)
+            code = normalize_code((qs.get("room") or [""])[0])
+            pid = (qs.get("player") or [""])[0]
+            with ROOMS_LOCK:
+                room = ROOMS.get(code)
+                if room is None:
+                    self.send_json({"ok": False, "error": "Комната не найдена — возможно, её уже закрыли."})
+                    return
+                if pid not in room.players:
+                    self.send_json({"ok": False, "error": "Тебя нет в этой комнате. Войди заново по коду."})
+                    return
+                view = build_view(room, pid)
+            self.send_json({"ok": True, "view": view})
+            return
+
+        if path == "/api/events":
+            self.handle_events(parsed)
+            return
+
+        if path.startswith("/api/"):
+            self.send_json({"ok": False, "error": "Неизвестный запрос."}, status=404)
+            return
+
+        self._static_no_cache = True
+        super().do_GET()
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        if parsed.path != "/api/action":
+            self.send_json({"ok": False, "error": "Неизвестный запрос."}, status=404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 100000:
+                raise ValueError("bad length")
+            raw = self.rfile.read(length)
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("bad payload")
+        except Exception:
+            self.send_json({"ok": False, "error": "Некорректный запрос."}, status=400)
+            return
+
+        result = handle_action(payload)
+        self.send_json(result)
+
+    def _sse_begin(self):
+        # Chunked framing — важно для прокси и туннелей (Cloudflare и т.п.):
+        # без него внешний прокси может ждать конца ответа и не пропускать события.
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+    def _sse_chunk(self, data):
+        if not data:
+            return
+        self.wfile.write(("%X\r\n" % len(data)).encode("ascii") + data + b"\r\n")
+        self.wfile.flush()
+
+    def _sse_end(self):
+        try:
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+    def handle_events(self, parsed):
+        qs = parse_qs(parsed.query)
+        code = normalize_code((qs.get("room") or [""])[0])
+        pid = (qs.get("player") or [""])[0]
+
+        error = None
+        room = None
+        client_queue = None
+
+        with ROOMS_LOCK:
+            room = ROOMS.get(code)
+            if room is None:
+                error = "Комната не найдена — возможно, её уже закрыли или сервер перезапускали."
+            elif pid not in room.players:
+                error = "Тебя нет в этой комнате. Войди заново по коду."
+            else:
+                client_queue = queue.Queue()
+                room.clients.setdefault(pid, []).append(client_queue)
+                room.last_activity = time.time()
+                # Новому соединению сразу уйдёт снимок состояния, остальным — обновление онлайна.
+                broadcast_locked(room)
+
+        self._sse_begin()
+
+        if error:
+            try:
+                self._sse_chunk(sse_encode({"type": "error", "error": error}))
+                self._sse_end()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            self.close_connection = True
+            return
+
+        try:
+            while True:
+                try:
+                    payload = client_queue.get(timeout=HEARTBEAT_SECONDS)
+                except queue.Empty:
+                    with ROOMS_LOCK:
+                        if code not in ROOMS:
+                            break
+                    self._sse_chunk(b": ping\n\n")
+                    continue
+
+                self._sse_chunk(sse_encode(payload))
+                if payload.get("type") in ("kicked", "closed"):
+                    break
+        except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
+            pass
+        finally:
+            with ROOMS_LOCK:
+                r = ROOMS.get(code)
+                if r is not None:
+                    queues = r.clients.get(pid)
+                    if queues and client_queue in queues:
+                        queues.remove(client_queue)
+                        if not queues:
+                            r.clients.pop(pid, None)
+                            if pid in r.players:
+                                r.last_activity = time.time()
+                                handle_player_offline_locked(r, pid)
+                            broadcast_locked(r)
+            self._sse_end()
+            self.close_connection = True
+
+
+class SpyHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def cleanup_loop():
+    while True:
+        time.sleep(60)
+        with ROOMS_LOCK:
+            cleanup_rooms_locked()
+
+
+def print_banner(port, lan_ips):
+    public = public_lan_url()
+    print("")
+    print("=" * 62)
+    print("  ШПИОН — игра для компании по Wi-Fi")
+    print("=" * 62)
+    print(f"  Сервер запущен на порту {port}")
+    print(f"  На этом устройстве:  http://localhost:{port}")
+    if public:
+        print(f"  На телефонах:        {public}")
+        if len(lan_ips) > 1:
+            for ip in lan_ips[1:]:
+                print(f"  Другой адрес:        http://{ip}:{port}")
+    else:
+        print("  Не удалось определить Wi-Fi адрес автоматически.")
+        print("  Узнай IP компьютера в сети и открой http://<IP>:" + str(port))
+        print("  Либо запусти с PUBLIC_URL=http://<IP>:" + str(port) + " python3 server.py")
+    print("")
+    if PUBLIC_URL_ENV:
+        print("  Используется адрес из PUBLIC_URL (например, туннель или хостинг).")
+        print("  Телефоны могут быть в любой сети — Wi-Fi не обязателен.")
+        print(f"  QR-код в лобби ведёт на {public or PUBLIC_URL_ENV}")
+    else:
+        print("  Телефоны и компьютер должны быть в одной Wi-Fi сети.")
+        print("  Если телефоны не открывают адрес — разреши Python доступ")
+        print("  в брандмауэре (появится запрос при первом запуске).")
+    print("  Не закрывай это окно, пока идёт игра. Остановить: Ctrl+C")
+    print("=" * 62)
+    print("")
+    sys.stdout.flush()
+
+
+def main():
+    global SERVER_PORT, LAN_IPS
+
+    parser = argparse.ArgumentParser(description="Локальный сервер игры «Шпион» для компании")
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("PORT", "8080")),
+        help="порт сервера (по умолчанию 8080; если занят — попробует следующие)",
+    )
+    parser.add_argument("--host", default="0.0.0.0", help="адрес для прослушивания (по умолчанию все интерфейсы)")
+    args = parser.parse_args()
+
+    LAN_IPS = detect_lan_ips()
+
+    server = None
+    actual_port = args.port
+    last_error = None
+    for candidate in range(args.port, args.port + 20):
+        try:
+            server = SpyHTTPServer((args.host, candidate), Handler)
+            actual_port = candidate
+            break
+        except OSError as err:
+            last_error = err
+    if server is None:
+        print(f"Не удалось запустить сервер на портах {args.port}–{args.port + 19}: {last_error}")
+        print("Попробуй указать другой порт: python3 server.py --port 9000")
+        sys.exit(1)
+
+    if actual_port != args.port:
+        print(f"Порт {args.port} занят — использую {actual_port}.")
+
+    SERVER_PORT = actual_port
+
+    cleanup_thread = threading.Thread(target=cleanup_loop, daemon=True)
+    cleanup_thread.start()
+
+    print_banner(actual_port, LAN_IPS)
+
+    try:
+        server.serve_forever(poll_interval=0.3)
+    except KeyboardInterrupt:
+        print("\nОстанавливаю сервер…")
+    finally:
+        server.server_close()
+        with ROOMS_LOCK:
+            for room in ROOMS.values():
+                cancel_room_timer_locked(room)
+
+
+if __name__ == "__main__":
+    main()
