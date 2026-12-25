@@ -1,287 +1,34 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no, interactive-widget=resizes-content">
-  <title>Шпион — игра для компании по Wi-Fi</title>
-  <meta name="description" content="Шпион — пати-игра для компании по Wi-Fi: мемы ТикТока, Марвел и всё популярное. 3–12 игроков на своих телефонах.">
-  <meta name="theme-color" content="#070b1c">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Шпион">
-  <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./styles.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Подъезд</title>
+<meta name="description" content="Игры для компании с телефонов: Шпион, Двойник и Батл. От 3 до 12 человек.">
+<meta name="theme-color" content="#050609">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Подъезд">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <div class="bg" aria-hidden="true">
-    <div class="bg-glow bg-glow--green"></div>
-    <div class="bg-glow bg-glow--red"></div>
-    <div class="bg-glow bg-glow--gold"></div>
-    <div id="snow" class="snow"></div>
-  </div>
-
-  <div class="connection-banner" id="connection-banner" role="status" hidden>
-    <span class="pulse-dot"></span> Нет связи с сервером — переподключаемся…
-  </div>
-
-  <main id="app">
-    <!-- ============ ЗАГРУЗКА / ВОССТАНОВЛЕНИЕ СЕССИИ ============ -->
-    <section class="screen screen--center" id="screen-loading" aria-live="polite">
-      <div class="loading-wrap">
-        <div class="spinner" aria-hidden="true"></div>
-        <p class="loading-text" id="loading-text">Подключаемся к комнате…</p>
-      </div>
-    </section>
-
-    <!-- ============ ГЛАВНАЯ ============ -->
-    <section class="screen screen--home is-active" id="screen-home" aria-labelledby="home-title">
-      <header class="home-hero">
-        <div class="home-badge">🕵️ Пати-игра для компании</div>
-        <h1 class="home-title" id="home-title">Шпион</h1>
-        <p class="home-subtitle">Мемы ТикТока, Марвел и всё популярное. Каждый игрок — со своим телефоном, все — в одной комнате.</p>
-      </header>
-
-      <div class="auth-card">
-        <div class="tabs" role="tablist" aria-label="Создать комнату или войти по коду">
-          <button class="tab is-active" id="tab-create" type="button" role="tab" aria-selected="true" aria-controls="panel-create">Создать комнату</button>
-          <button class="tab" id="tab-join" type="button" role="tab" aria-selected="false" aria-controls="panel-join">Войти по коду</button>
-        </div>
-
-        <form class="auth-form" id="panel-create" role="tabpanel" aria-labelledby="tab-create" novalidate>
-          <label class="field">
-            <span class="field__label">Твоё имя</span>
-            <input class="field__input" id="create-name" type="text" maxlength="16" placeholder="Например, Аня" autocomplete="nickname" autocapitalize="off" enterkeyhint="go">
-          </label>
-          <p class="form-hint">Ты станешь хостом: выберешь темы и запустишь раунды. Остальные подключатся по QR-коду или коду комнаты.</p>
-          <button class="btn btn-primary btn-xl" id="create-submit" type="submit">Создать комнату →</button>
-        </form>
-
-        <form class="auth-form" id="panel-join" role="tabpanel" aria-labelledby="tab-join" novalidate hidden>
-          <label class="field">
-            <span class="field__label">Код комнаты</span>
-            <input class="field__input field__input--code" id="join-code" type="text" maxlength="4" placeholder="ABCD" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="next">
-          </label>
-          <label class="field">
-            <span class="field__label">Твоё имя</span>
-            <input class="field__input" id="join-name" type="text" maxlength="16" placeholder="Например, Борис" autocomplete="nickname" autocapitalize="off" enterkeyhint="go">
-          </label>
-          <button class="btn btn-primary btn-xl" id="join-submit" type="submit">Войти в комнату →</button>
-        </form>
-
-        <p class="form-error" id="form-error" role="alert" hidden></p>
-      </div>
-
-      <details class="rules-card">
-        <summary><span>Как играть</span><small>3 шага</small></summary>
-        <ol class="rules-list">
-          <li><strong>Соберите компанию.</strong> Хост создаёт комнату, остальные сканируют QR или вводят код на своих телефонах. Нужно от 3 до 12 игроков в одной Wi-Fi сети.</li>
-          <li><strong>Узнайте роль.</strong> Все видят секретное слово — персонажа, мем или героя. Только шпион не знает слово, но знает тему раунда.</li>
-          <li><strong>Обсуждайте и голосуйте.</strong> Задавайте вопросы по кругу. Если компания вычислит шпиона, у него будет последний шанс угадать слово. Свои получают +1 очко, шпион за победу — +2.</li>
-        </ol>
-      </details>
-
-      <p class="home-footnote">3–12 игроков · Wi-Fi рядом · Без регистрации</p>
-    </section>
-
-    <!-- ============ ЛОББИ ============ -->
-    <section class="screen has-cta" id="screen-lobby" aria-labelledby="lobby-players-title">
-      <header class="topbar">
-        <div class="brand-mini"><span aria-hidden="true">🕵️</span> Шпион</div>
-        <div class="room-chip" id="lobby-room-chip">Комната <strong>ABCD</strong></div>
-      </header>
-
-      <div class="screen-body">
-        <div class="join-card" id="lobby-join-card">
-          <div class="qr-box" id="qr-box" hidden>
-            <div id="qr-code" class="qr-code"></div>
-          </div>
-          <div class="join-card__info">
-            <div class="join-card__label" id="lobby-join-label">Код комнаты</div>
-            <div class="join-card__code" id="lobby-code">ABCD</div>
-            <div class="join-card__hint" id="lobby-join-hint">Наведи камеру на QR или введи код</div>
-          </div>
-        </div>
-
-        <div class="join-link" id="lobby-link-row" hidden>
-          <span class="join-link__url" id="lobby-url">192.168.1.5:8080</span>
-          <button class="mini-btn" id="copy-link" type="button">Скопировать</button>
-        </div>
-
-        <section class="panel" aria-labelledby="lobby-players-title">
-          <div class="panel-head">
-            <h2 id="lobby-players-title">Игроки <span class="count-badge" id="lobby-players-count">0</span></h2>
-            <span class="panel-note" id="lobby-host-note"></span>
-          </div>
-          <div class="players-list" id="lobby-players"></div>
-        </section>
-
-        <section class="panel chat-panel" aria-label="Чат комнаты">
-          <div class="panel-head">
-            <h2>Чат комнаты</h2>
-            <span class="panel-note">виден всем игрокам</span>
-          </div>
-          <div class="chat-messages chat-messages--compact" data-chat-variant="lobby" role="log" aria-live="polite" aria-label="Сообщения чата"></div>
-          <form class="chat-form" data-chat-form novalidate>
-            <input class="chat-input" type="text" maxlength="300" placeholder="Написать сообщение…" autocomplete="off" enterkeyhint="send" aria-label="Сообщение в чат">
-            <button class="chat-send" type="submit" aria-label="Отправить сообщение"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.993.993 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button>
-          </form>
-        </section>
-
-        <section class="panel" aria-label="Настройки игры">
-          <div class="panel-head">
-            <h2>Темы раунда</h2>
-            <span class="panel-note" id="lobby-settings-note"></span>
-          </div>
-          <div class="pack-grid" id="lobby-packs" role="group" aria-label="Темы раунда"></div>
-
-          <div class="panel-head panel-head--sub">
-            <h3>Время обсуждения</h3>
-          </div>
-          <div class="chips chips--3" id="lobby-times" role="group" aria-label="Время обсуждения">
-            <button class="chip" data-seconds="120" type="button">2 мин</button>
-            <button class="chip" data-seconds="180" type="button">3 мин</button>
-            <button class="chip" data-seconds="300" type="button">5 мин</button>
-          </div>
-        </section>
-
-        <p class="lobby-tip" id="lobby-tip">Нужно ещё 1 игрок, чтобы начать</p>
-      </div>
-
-      <div class="sticky-cta sticky-cta--stack" id="lobby-cta">
-        <button class="btn btn-primary btn-xl" id="lobby-start" type="button">Начать игру →</button>
-        <div class="waiting-host" id="lobby-waiting-host" hidden><span class="pulse-dot"></span> Ждём, когда хост начнёт игру…</div>
-        <button class="btn btn-text" id="lobby-leave" type="button">Покинуть комнату</button>
-      </div>
-    </section>
-
-    <!-- ============ РОЛИ ============ -->
-    <section class="screen screen--center" id="screen-roles" aria-labelledby="roles-label">
-      <div class="roles-wrap">
-        <div class="roles-top">
-          <span class="round-pill" id="roles-round">Раунд 1</span>
-          <span class="round-pill round-pill--soft" id="roles-pack">📱 Мемы из ТикТока</span>
-        </div>
-
-        <div class="role-card is-local" id="roles-card">
-          <div class="role-card__badge" id="roles-badge">Ты — свой</div>
-          <div class="role-card__icon" id="roles-icon" aria-hidden="true">🎭</div>
-          <div class="role-card__label" id="roles-label">Секретное слово</div>
-          <div class="role-card__word" id="roles-word" data-size="lg">Человек-паук</div>
-          <p class="role-card__text" id="roles-text">Все свои знают это слово.</p>
-        </div>
-
-        <p class="roles-warning">🤫 Никому не показывай свой экран</p>
-
-        <div class="ready-box">
-          <button class="btn btn-primary btn-xl" id="roles-ready" type="button">Я готов(а) →</button>
-          <div class="ready-note" id="roles-ready-note">Отметься, когда будешь готов(а) — обсуждение начнётся, когда будут готовы все.</div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============ ОБСУЖДЕНИЕ (ЧАТ) ============ -->
-    <section class="screen screen--discuss" id="screen-discuss" aria-labelledby="discuss-title">
-      <div class="discuss-head">
-        <div class="roles-top">
-          <span class="round-pill" id="discuss-round">Раунд 1</span>
-          <span class="round-pill round-pill--soft" id="discuss-pack">📱 Мемы из ТикТока</span>
-        </div>
-        <h2 class="visually-hidden" id="discuss-title">Обсуждение</h2>
-        <div class="discuss-timer-row">
-          <div class="discuss-timer" id="discuss-timer">03:00</div>
-          <div class="progress" aria-hidden="true"><div class="progress__bar" id="discuss-progress"></div></div>
-          <button class="icon-btn icon-btn--role" id="discuss-show-role" type="button" aria-label="Моя карточка" title="Моя карточка"><span aria-hidden="true">👁</span><span>Роль</span></button>
-        </div>
-        <div class="order-line order-line--compact" id="discuss-order" aria-label="Очередь вопросов"></div>
-      </div>
-
-      <div class="chat-messages chat-messages--discuss" id="discuss-chat" data-chat-variant="discuss" role="log" aria-live="polite" aria-label="Чат обсуждения"></div>
-
-      <form class="chat-form chat-form--discuss" data-chat-form novalidate>
-        <input class="chat-input" type="text" maxlength="300" placeholder="Написать сообщение…" autocomplete="off" enterkeyhint="send" aria-label="Сообщение в чат">
-        <button class="chat-send" type="submit" aria-label="Отправить сообщение"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.993.993 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button>
-      </form>
-
-      <div class="discuss-footer" id="discuss-footer" hidden>
-        <button class="btn btn-primary btn-compact" id="discuss-to-vote" type="button">Завершить обсуждение →</button>
-      </div>
-
-      <div class="overlay" id="role-modal" hidden>
-        <div class="overlay-card overlay-card--wide" role="dialog" aria-modal="true" aria-labelledby="role-modal-title">
-          <div class="role-mini" id="role-modal-content"></div>
-          <button class="btn btn-primary" id="role-modal-close" type="button">Скрыть</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============ ГОЛОСОВАНИЕ ============ -->
-    <section class="screen" id="screen-vote" aria-labelledby="vote-title">
-      <div class="screen-body">
-        <div class="hero-block hero-block--compact">
-          <div class="roles-top">
-            <span class="round-pill" id="vote-round">Раунд 1</span>
-          </div>
-          <div class="winner-emoji" aria-hidden="true">🕵️</div>
-          <h2 class="screen-title" id="vote-title">Кто шпион?</h2>
-          <p class="screen-lead">Выбери игрока, которого считаешь шпионом. Голос можно изменить, пока не проголосовали все.</p>
-        </div>
-
-        <div class="vote-status">
-          <span class="pulse-dot" aria-hidden="true"></span>
-          <span class="vote-status__text" id="vote-status-text">Выбери игрока</span>
-          <strong class="vote-status__progress" id="vote-progress">0 / 3</strong>
-        </div>
-
-        <div class="vote-grid" id="vote-grid"></div>
-        <p class="vote-note">Голосование тайное: остальные увидят только итог.</p>
-      </div>
-
-      <div class="overlay" id="vote-modal" hidden>
-        <div class="overlay-card" role="dialog" aria-modal="true" aria-labelledby="vote-modal-title">
-          <div class="overlay-emoji" aria-hidden="true">🗳</div>
-          <h3 id="vote-modal-title">Голосовать за Аню?</h3>
-          <p id="vote-modal-text">Голос тайный. Пока не проголосовали все, выбор можно поменять.</p>
-          <button class="btn btn-primary btn-xl" id="vote-confirm" type="button">Да, голосовать</button>
-          <button class="btn btn-ghost" id="vote-cancel" type="button">Отмена</button>
-        </div>
-      </div>
-    </section>
-
-    <!-- ============ ПОСЛЕДНИЙ ШАНС ШПИОНА ============ -->
-    <section class="screen screen--center" id="screen-guess" aria-labelledby="guess-title">
-      <div class="guess-wrap">
-        <div class="roles-top">
-          <span class="round-pill" id="guess-round">Раунд 1</span>
-        </div>
-        <div id="guess-content" class="guess-content"></div>
-      </div>
-    </section>
-
-    <!-- ============ РЕЗУЛЬТАТ ============ -->
-    <section class="screen screen--result" id="screen-result" aria-labelledby="result-title">
-      <div class="confetti" id="result-confetti" aria-hidden="true"></div>
-      <div class="result-wrap" id="result-wrap"></div>
-      <section class="panel chat-panel chat-panel--result" aria-label="Чат комнаты">
-        <div class="panel-head">
-          <h2>Чат комнаты</h2>
-          <span class="panel-note">обсудите раунд</span>
-        </div>
-        <div class="chat-messages chat-messages--compact" data-chat-variant="result" role="log" aria-live="polite" aria-label="Сообщения чата"></div>
-        <form class="chat-form" data-chat-form novalidate>
-          <input class="chat-input" type="text" maxlength="300" placeholder="Написать сообщение…" autocomplete="off" enterkeyhint="send" aria-label="Сообщение в чат">
-          <button class="chat-send" type="submit" aria-label="Отправить сообщение"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M3.4 20.4l17.45-7.48a1 1 0 000-1.84L3.4 3.6a.993.993 0 00-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></button>
-        </form>
-      </section>
-    </section>
-  </main>
-
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <noscript><div class="noscript">Для игры нужен включённый JavaScript.</div></noscript>
-
-  <script src="./vendor/qrcode.js" defer></script>
-  <script src="./app.js" defer></script>
+<canvas id="scene" aria-hidden="true"></canvas>
+<div id="names" aria-hidden="true"></div>
+<div id="fade"></div>
+<div id="link" role="status" hidden>Связь пропала, подключаюсь</div>
+<div id="hud"></div>
+<main id="dock"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>Для игры нужен JavaScript.</noscript>
+<script src="./vendor/qrcode.js"></script>
+<script src="./looks.js"></script>
+<script src="./scene.js"></script>
+<script src="./net.js"></script>
+<script src="./sound.js"></script>
+<script src="./app.js"></script>
 </body>
 </html>

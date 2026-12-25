@@ -1,16 +1,16 @@
 {
   "id": "./",
-  "name": "Шпион — игра для компании",
-  "short_name": "Шпион",
-  "description": "Пати-игра для компании по Wi-Fi: мемы ТикТока, Марвел и всё популярное. 3–12 игроков на своих телефонах.",
+  "name": "Подъезд, игры для компании",
+  "short_name": "Подъезд",
+  "description": "Шпион, Двойник и Батл с телефонов. От 3 до 12 человек.",
   "lang": "ru",
   "dir": "ltr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#070b1c",
-  "theme_color": "#070b1c",
+  "background_color": "#050609",
+  "theme_color": "#050609",
   "categories": ["games", "entertainment"],
   "icons": [
     {

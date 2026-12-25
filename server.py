@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""«Шпион» — локальная игра для компании по Wi-Fi.
+"""«Подъезд» — игры для компании с телефонов: «Шпион», «Двойник», «Батл».
 
 Запуск:
     python3 server.py            # порт 8080 (если занят — попробует следующие)
@@ -27,6 +27,10 @@ from urllib.parse import parse_qs, urlparse
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(BASE_DIR, "public")
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from content import BATTLE_SETUPS, DOUBLE_PACKS  # noqa: E402
 
 # ============================================================
 #  КОНТЕНТ: ТЕМЫ И СЛОВА
@@ -255,6 +259,17 @@ PACKS_META = [
     for pack in PACKS
 ]
 
+DOUBLE_PACKS_BY_ID = {pack["id"]: pack for pack in DOUBLE_PACKS}
+DOUBLE_PACKS_META = [
+    {
+        "id": pack["id"],
+        "title": pack["title"],
+        "description": pack["description"],
+        "count": len(pack["pairs"]),
+    }
+    for pack in DOUBLE_PACKS
+]
+
 # ============================================================
 #  КОНСТАНТЫ И СОСТОЯНИЕ
 # ============================================================
@@ -272,6 +287,22 @@ ROOM_MAX_AGE_SECONDS = 6 * 3600
 CHAT_MAX_LEN = 300
 CHAT_HISTORY_LIMIT = 150
 CHAT_VIEW_LIMIT = 60
+CHAT_PHASES = ("lobby", "discuss", "voting", "battle_vote", "result")
+
+GAMES = ("spy", "double", "battle")
+
+BATTLE_LINE_MAX = 80
+BATTLE_BEAT_MS = 682  # 88 ударов в минуту
+BATTLE_VOTE_SECONDS = 60
+BATTLE_CHEERS_PER_PLAYER = 5
+
+# Сколько вариантов у каждой части персонажа. Списки самих вариантов лежат в public/looks.js,
+# тест сверяет их длину с этими числами.
+LOOK_SPEC = {
+    "body": 3, "age": 3, "size": 4, "skin": 9, "hair": 12, "hairColor": 10,
+    "eyes": 7, "mouth": 8, "hat": 16, "glasses": 7, "top": 16, "color": 10,
+    "hand": 9, "voice": 4,
+}
 
 ROOMS = {}
 ROOMS_LOCK = threading.RLock()
@@ -352,7 +383,11 @@ class Room:
         self.phase = "lobby"
         self.round = 0
         self.packs = [pack["id"] for pack in PACKS]
+        self.game = "spy"
+        self.double_packs = [pack["id"] for pack in DOUBLE_PACKS]
         self.discuss_seconds = 180
+        self.battle = None
+        self.recent_setups = []
         self.secret = None
         self.spy_id = None
         self.roles_ready = set()
@@ -377,7 +412,7 @@ class Room:
         self.add_player(host_id, host_name)
 
     def add_player(self, pid, name):
-        self.players[pid] = {"id": pid, "name": name, "score": 0}
+        self.players[pid] = {"id": pid, "name": name, "score": 0, "look": random_look()}
         self.order.append(pid)
 
     def is_online(self, pid):
@@ -435,6 +470,10 @@ def name_taken(room, name, exclude_id=None):
 # ============================================================
 
 
+def random_look():
+    return {key: random.randrange(count) for key, count in LOOK_SPEC.items()}
+
+
 def cancel_room_timer_locked(room):
     room.timer_seq += 1
     if room.timer is not None:
@@ -472,6 +511,63 @@ def schedule_room_timer_locked(room, delay_seconds, callback):
 # ============================================================
 
 
+def secret_pack(room):
+    packs = DOUBLE_PACKS_BY_ID if room.game == "double" else PACKS_BY_ID
+    return packs[room.secret["pack_id"]]
+
+
+def build_battle_view(room, viewer_id):
+    battle = room.battle
+    verses = battle["verses"]
+    data = {"order": list(battle["order"]), "endsAt": room.phase_end_at}
+
+    if room.phase == "battle_write":
+        mine = verses.get(viewer_id)
+        data["doneIds"] = [pid for pid in room.order if pid in battle["done"]]
+        if mine:
+            data["mine"] = {
+                "rivalId": mine["rival_id"],
+                "setups": [{"text": text, "rhymes": rhymes} for text, rhymes in mine["setups"]],
+                "lines": list(mine["lines"]),
+                "done": viewer_id in battle["done"],
+            }
+
+    if room.phase == "battle_perform":
+        # Чужие тексты открываются только вместе с выходом на стол.
+        pid = battle["order"][battle["index"]]
+        data.update({
+            "index": battle["index"],
+            "performerId": pid,
+            "rivalId": verses[pid]["rival_id"],
+            "text": verse_lines(verses[pid]),
+            "cues": battle["cues"],
+            "startedAt": battle["started_at"],
+            "beatMs": BATTLE_BEAT_MS,
+            "cheers": sum(battle["cheers"].values()),
+        })
+
+    if room.phase in ("battle_vote", "result"):
+        data["verses"] = [
+            {"playerId": pid, "rivalId": verses[pid]["rival_id"], "text": verse_lines(verses[pid])}
+            for pid in battle["order"]
+            if pid in room.players
+        ]
+
+    if room.phase == "battle_vote":
+        online = battle_voters(room)
+        data["myVote"] = room.votes.get(viewer_id)
+        data["votedCount"] = sum(1 for pid in online if pid in room.votes)
+        data["votersTotal"] = len(online)
+
+    if room.phase == "result":
+        data["votes"] = [
+            {"voterId": voter, "targetId": target} for voter, target in room.votes.items()
+        ]
+        data["winnerIds"] = list(battle["winners"])
+        data["deltas"] = {pid: d for pid, d in room.deltas.items() if pid in room.players}
+    return data
+
+
 def build_view(room, viewer_id):
     players = []
     for pid in room.order:
@@ -483,6 +579,7 @@ def build_view(room, viewer_id):
                 "id": pid,
                 "name": player["name"],
                 "score": player["score"],
+                "look": player["look"],
                 "online": room.is_online(pid),
                 "isHost": pid == room.host_id,
             }
@@ -492,6 +589,7 @@ def build_view(room, viewer_id):
         "type": "state",
         "code": room.code,
         "phase": room.phase,
+        "game": room.game,
         "round": room.round,
         "hostId": room.host_id,
         "you": {"id": viewer_id, "isHost": viewer_id == room.host_id},
@@ -502,6 +600,8 @@ def build_view(room, viewer_id):
             "discussSeconds": room.discuss_seconds,
         },
         "packsMeta": PACKS_META,
+        "doublePacks": list(room.double_packs),
+        "doublePacksMeta": DOUBLE_PACKS_META,
         "phaseEndsAt": room.phase_end_at,
         "timerSeconds": {"discuss": room.discuss_seconds, "spyGuess": SPY_GUESS_SECONDS},
     }
@@ -510,12 +610,19 @@ def build_view(room, viewer_id):
 
     # Чат доступен в лобби, во время обсуждения/голосования и на экране результата.
     # В ролях и во время последнего шанса шпиона история не отправляется.
-    if phase in ("lobby", "discuss", "voting", "result"):
+    if phase in CHAT_PHASES:
         view["chat"] = [dict(message) for message in room.chat[-CHAT_VIEW_LIMIT:]]
 
     if phase in ("roles", "discuss", "voting", "spy_guess") and room.secret:
-        pack = PACKS_BY_ID[room.secret["pack_id"]]
-        if viewer_id == room.spy_id:
+        pack = secret_pack(room)
+        if room.game == "double":
+            # Никто, включая самого двойника, не должен понять по данным, у кого другое слово.
+            view["role"] = {
+                "word": room.secret["double_word" if viewer_id == room.spy_id else "word"],
+                "packId": pack["id"],
+                "packTitle": pack["title"],
+            }
+        elif viewer_id == room.spy_id:
             view["role"] = {
                 "isSpy": True,
                 "packId": pack["id"],
@@ -551,15 +658,19 @@ def build_view(room, viewer_id):
         if viewer_id == room.spy_id:
             view["guessOptions"] = list(room.guess_options)
 
+    if room.battle:
+        view["battle"] = build_battle_view(room, viewer_id)
+
     if phase == "result" and room.secret:
-        pack = PACKS_BY_ID[room.secret["pack_id"]]
+        pack = secret_pack(room)
         view["result"] = {
             "outcome": room.outcome,
             "spyId": room.spy_id,
             "word": room.secret["word"],
+            "doubleWord": room.secret.get("double_word"),
             "packId": pack["id"],
             "packTitle": pack["title"],
-            "packEmoji": pack["emoji"],
+            "packEmoji": pack.get("emoji", ""),
             "votes": [
                 {"voterId": voter, "targetId": target}
                 for voter, target in room.votes.items()
@@ -602,7 +713,25 @@ def broadcast_locked(room):
 # ============================================================
 
 
+def pick_pair_locked(room):
+    items = [
+        (pack["id"], pair)
+        for pack in DOUBLE_PACKS
+        if pack["id"] in room.double_packs
+        for pair in pack["pairs"]
+    ]
+    recent = set(room.recent_words)
+    pool = [item for item in items if item[1][0] not in recent and item[1][1] not in recent] or items
+    pack_id, pair = random.choice(pool)
+    word, double_word = random.sample(pair, 2)
+    room.secret = {"word": word, "double_word": double_word, "pack_id": pack_id}
+    room.recent_words = (room.recent_words + [word, double_word])[-120:]
+
+
 def pick_secret_locked(room):
+    if room.game == "double":
+        pick_pair_locked(room)
+        return
     items = []
     for pack in PACKS:
         if pack["id"] in room.packs:
@@ -626,6 +755,9 @@ def pick_secret_locked(room):
 def start_round_locked(room):
     cancel_room_timer_locked(room)
     room.round += 1
+    if room.game == "battle":
+        start_battle_locked(room)
+        return
     pick_secret_locked(room)
 
     candidates = list(room.order)
@@ -685,7 +817,9 @@ def finalize_votes_locked(room):
     accused = top[0] if len(top) == 1 else None
     room.accused_id = accused
 
-    if accused == room.spy_id:
+    if accused == room.spy_id and room.game == "double":
+        finish_round_locked(room, "locals_win")
+    elif accused == room.spy_id:
         pack = PACKS_BY_ID[room.secret["pack_id"]]
         decoys = [word for word in pack["words"] if word != room.secret["word"]]
         random.shuffle(decoys)
@@ -730,6 +864,155 @@ def finish_round_locked(room, outcome):
     room.deltas = deltas
 
 
+# ---------- «Батл» ----------
+
+
+def verse_lines(verse):
+    """Готовые и свои строчки по порядку. Пустую свою строчку пропускаем вместе с заготовкой."""
+    result = []
+    for (setup, _), line in zip(verse["setups"], verse["lines"]):
+        if line:
+            result.append({"text": setup, "own": False})
+            result.append({"text": line, "own": True})
+    return result
+
+
+def battle_cues(lines):
+    """Когда вступает каждая строчка, в мс от начала. Последнее число — конец выступления."""
+    beat = BATTLE_BEAT_MS
+    cues = [4 * beat]
+    for line in lines:
+        beats = max(4, -(-(len(line["text"]) * 70 + 350) // beat))
+        cues.append(cues[-1] + int(beats + beats % 2) * beat)
+    cues.append(cues[-1] + 4 * beat)
+    return cues
+
+
+def start_battle_locked(room):
+    ring = list(room.order)
+    random.shuffle(ring)
+    # В большой компании по одному двустишию, иначе выступления затянутся.
+    per_player = 2 if len(ring) <= 6 else 1
+    need = per_player * len(ring)
+    fresh = [item for item in BATTLE_SETUPS if item[0] not in room.recent_setups]
+    if len(fresh) < need:
+        room.recent_setups = []
+        fresh = list(BATTLE_SETUPS)
+    setups = random.sample(fresh, need)
+    room.recent_setups += [item[0] for item in setups]
+
+    verses = {}
+    for i, pid in enumerate(ring):
+        verses[pid] = {
+            "rival_id": ring[(i + 1) % len(ring)],
+            "setups": setups[i * per_player:(i + 1) * per_player],
+            "lines": [""] * per_player,
+        }
+    room.secret = None
+    room.spy_id = None
+    room.votes = {}
+    room.deltas = {}
+    room.outcome = None
+    room.chat = []
+    room.battle = {
+        "verses": verses, "order": ring, "done": set(), "index": 0,
+        "cues": [], "started_at": None, "cheers": {}, "winners": [],
+    }
+    seconds = 100 if per_player == 2 else 70
+    room.phase = "battle_write"
+    room.phase_end_at = now_ms() + seconds * 1000
+    schedule_room_timer_locked(room, seconds, on_battle_write_timeout)
+
+
+def maybe_finish_writing_locked(room):
+    if room.phase != "battle_write":
+        return False
+    online = online_ids(room)
+    if not online or not all(pid in room.battle["done"] for pid in online):
+        return False
+    begin_performances_locked(room)
+    return True
+
+
+def begin_performances_locked(room):
+    battle = room.battle
+    battle["order"] = [
+        pid for pid in battle["order"] if pid in room.players and verse_lines(battle["verses"][pid])
+    ]
+    if not battle["order"]:
+        finish_battle_locked(room)
+        return
+    perform_locked(room, 0)
+
+
+def perform_locked(room, index):
+    battle = room.battle
+    battle["index"] = index
+    battle["cheers"] = {}
+    battle["cues"] = battle_cues(verse_lines(battle["verses"][battle["order"][index]]))
+    battle["started_at"] = now_ms()
+    total = battle["cues"][-1]
+    room.phase = "battle_perform"
+    room.phase_end_at = battle["started_at"] + total
+    schedule_room_timer_locked(room, total / 1000, on_performance_end)
+
+
+def battle_voters(room):
+    """Кто вообще может проголосовать: в сети и есть чужой куплет."""
+    return [pid for pid in online_ids(room) if any(other != pid for other in room.battle["order"])]
+
+
+def next_performance_locked(room):
+    if room.battle["index"] + 1 < len(room.battle["order"]):
+        perform_locked(room, room.battle["index"] + 1)
+        return
+    room.phase = "battle_vote"
+    room.votes = {}
+    room.phase_end_at = now_ms() + BATTLE_VOTE_SECONDS * 1000
+    schedule_room_timer_locked(room, BATTLE_VOTE_SECONDS, on_battle_vote_timeout)
+
+
+def maybe_finish_battle_locked(room):
+    if room.phase != "battle_vote":
+        return False
+    voters = battle_voters(room)
+    if not voters or not all(pid in room.votes for pid in voters):
+        return False
+    finish_battle_locked(room)
+    return True
+
+
+def finish_battle_locked(room):
+    cancel_room_timer_locked(room)
+    counts = Counter(room.votes.values())
+    best = max(counts.values(), default=0)
+    room.battle["winners"] = [pid for pid in room.battle["order"] if best and counts[pid] == best]
+    room.deltas = {pid: counts[pid] for pid in room.order}
+    for pid, delta in room.deltas.items():
+        room.players[pid]["score"] += delta
+    room.phase = "result"
+    room.phase_end_at = None
+    room.outcome = "battle"
+
+
+def on_battle_write_timeout(room):
+    if room.phase == "battle_write":
+        begin_performances_locked(room)
+        broadcast_locked(room)
+
+
+def on_performance_end(room):
+    if room.phase == "battle_perform":
+        next_performance_locked(room)
+        broadcast_locked(room)
+
+
+def on_battle_vote_timeout(room):
+    if room.phase == "battle_vote":
+        finish_battle_locked(room)
+        broadcast_locked(room)
+
+
 def on_discussion_timeout(room):
     if room.phase != "discuss":
         return
@@ -754,6 +1037,10 @@ def handle_player_offline_locked(room, pid):
         maybe_start_discussion_locked(room)
     elif room.phase == "voting":
         maybe_finalize_votes_locked(room)
+    elif room.phase == "battle_write":
+        maybe_finish_writing_locked(room)
+    elif room.phase == "battle_vote":
+        maybe_finish_battle_locked(room)
 
 
 def remove_player_locked(room, pid, notify=None):
@@ -773,6 +1060,7 @@ def remove_player_locked(room, pid, notify=None):
 def cancel_and_clear_round_locked(room):
     cancel_room_timer_locked(room)
     room.secret = None
+    room.battle = None
     room.spy_id = None
     room.roles_ready = set()
     room.round_order = []
@@ -870,10 +1158,97 @@ def action_set_packs_locked(payload):
     raw = payload.get("packs")
     if not isinstance(raw, list):
         raise ActionError("Некорректный список тем.")
-    chosen = {str(item) for item in raw if str(item) in PACKS_BY_ID}
+    double = room.game == "double"
+    known = DOUBLE_PACKS_BY_ID if double else PACKS_BY_ID
+    chosen = {str(item) for item in raw if str(item) in known}
     if not chosen:
         raise ActionError("Выбери хотя бы одну тему.")
-    room.packs = [pack["id"] for pack in PACKS if pack["id"] in chosen]
+    ordered = [pack_id for pack_id in known if pack_id in chosen]
+    if double:
+        room.double_packs = ordered
+    else:
+        room.packs = ordered
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_set_game_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Игру выбирает хост.")
+    if room.phase != "lobby":
+        raise ActionError("Сменить игру можно только в лобби.")
+    if payload.get("game") not in GAMES:
+        raise ActionError("Такой игры нет.")
+    room.game = payload["game"]
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_set_look_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase not in ("lobby", "result"):
+        raise ActionError("Переодеться можно до игры или после раунда.")
+    raw = payload.get("look")
+    if not isinstance(raw, dict):
+        raise ActionError("Не получилось переодеться.")
+    look = dict(room.players[pid]["look"])
+    for key, count in LOOK_SPEC.items():
+        value = raw.get(key, look[key])
+        if type(value) is not int or not 0 <= value < count:
+            raise ActionError("Такой одежды в шкафу нет.")
+        look[key] = value
+    room.players[pid]["look"] = look
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_battle_write_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase != "battle_write":
+        raise ActionError("Время на текст вышло.")
+    verse = room.battle["verses"].get(pid)
+    raw = payload.get("lines")
+    if verse is None or not isinstance(raw, list) or len(raw) != len(verse["lines"]):
+        raise ActionError("Не получилось принять текст.")
+    if any(not isinstance(line, str) or len(line) > CHAT_MAX_LEN for line in raw):
+        raise ActionError("Не получилось принять текст.")
+    lines = [clean_text(line) for line in raw]
+    if any(len(line) > BATTLE_LINE_MAX for line in lines):
+        raise ActionError(f"Строчка длиннее {BATTLE_LINE_MAX} символов.")
+    done = payload.get("done") is True
+    if done and not any(lines):
+        raise ActionError("Допиши хотя бы одну строчку.")
+    verse["lines"] = lines
+    # Черновик сохраняем молча: он пригодится, если время выйдет раньше.
+    if done != (pid in room.battle["done"]):
+        (room.battle["done"].add if done else room.battle["done"].discard)(pid)
+        maybe_finish_writing_locked(room)
+        broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_battle_cheer_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase != "battle_perform":
+        return {"ok": True}
+    cheers = room.battle["cheers"]
+    if cheers.get(pid, 0) < BATTLE_CHEERS_PER_PLAYER:
+        cheers[pid] = cheers.get(pid, 0) + 1
+        broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_battle_vote_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase != "battle_vote":
+        raise ActionError("Голосование уже закончилось.")
+    target = payload.get("target")
+    if target == pid:
+        raise ActionError("За себя голосовать нельзя.")
+    if target not in room.battle["order"] or target not in room.players:
+        raise ActionError("Такого куплета нет.")
+    room.votes[pid] = target
+    maybe_finish_battle_locked(room)
     broadcast_locked(room)
     return {"ok": True}
 
@@ -915,14 +1290,18 @@ def action_start_game_locked(payload):
     return {"ok": True}
 
 
-def sanitize_chat_text(raw):
-    if not isinstance(raw, str):
-        return None
+def clean_text(raw):
     # Переводим любые пробельные символы (включая переводы строк) в пробелы,
     # убираем непечатаемые символы и схлопываем повторяющиеся пробелы.
     spaced = "".join(" " if ch.isspace() else ch for ch in raw)
     cleaned = "".join(ch for ch in spaced if ch.isprintable())
-    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def sanitize_chat_text(raw):
+    if not isinstance(raw, str):
+        return None
+    cleaned = clean_text(raw)
     if not cleaned or len(cleaned) > CHAT_MAX_LEN:
         return None
     return cleaned
@@ -930,9 +1309,11 @@ def sanitize_chat_text(raw):
 
 def action_chat_send_locked(payload):
     room, pid = require_room_player_locked(payload)
-    if room.phase not in ("lobby", "discuss", "voting", "result"):
+    if room.phase not in CHAT_PHASES:
         if room.phase == "roles":
             raise ActionError("Чат откроется, когда начнётся обсуждение.")
+        if room.phase.startswith("battle"):
+            raise ActionError("Чат откроется после выступлений.")
         raise ActionError("Сейчас чат недоступен — дождись конца последнего шанса шпиона.")
     text = sanitize_chat_text(payload.get("text"))
     if not text:
@@ -1076,6 +1457,11 @@ ACTIONS = {
     "join": action_join_locked,
     "set_packs": action_set_packs_locked,
     "set_time": action_set_time_locked,
+    "set_game": action_set_game_locked,
+    "set_look": action_set_look_locked,
+    "battle_write": action_battle_write_locked,
+    "battle_cheer": action_battle_cheer_locked,
+    "battle_vote": action_battle_vote_locked,
     "start_game": action_start_game_locked,
     "chat_send": action_chat_send_locked,
     "ready": action_ready_locked,
@@ -1308,7 +1694,7 @@ def print_banner(port, lan_ips):
     public = public_lan_url()
     print("")
     print("=" * 62)
-    print("  ШПИОН — игра для компании по Wi-Fi")
+    print("  ПОДЪЕЗД, игры для компании")
     print("=" * 62)
     print(f"  Сервер запущен на порту {port}")
     print(f"  На этом устройстве:  http://localhost:{port}")
@@ -1339,7 +1725,7 @@ def print_banner(port, lan_ips):
 def main():
     global SERVER_PORT, LAN_IPS
 
-    parser = argparse.ArgumentParser(description="Локальный сервер игры «Шпион» для компании")
+    parser = argparse.ArgumentParser(description="Локальный сервер игр «Подъезд»")
     parser.add_argument(
         "--port",
         type=int,
