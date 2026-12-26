@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   host:
@@ -65,6 +65,15 @@ jobs:
             echo "Сервер живёт до 6 часов или до ручной остановки запуска."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "ИГРА ЗАПУЩЕНА: $URL"
+
+          # Опубликовать ссылку в ветке live, чтобы её можно было забрать извне,
+          # пока этот шаг ещё выполняется.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          echo "$URL" > live-url.txt
+          git add live-url.txt
+          git commit -q -m "Живая ссылка: $URL"
+          git push -q --force origin HEAD:refs/heads/live
 
           while kill -0 "$SERVER_PID" 2>/dev/null && kill -0 "$TUNNEL_PID" 2>/dev/null; do
             sleep 30
