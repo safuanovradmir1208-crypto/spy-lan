@@ -1,3 +1,10 @@
 __pycache__/
 *.pyc
 .DS_Store
+
+# локальные туннели, логи и вспомогательные файлы
+*.log
+*.pid
+public_url.txt
+cloudflared
+cloudflared.tgz

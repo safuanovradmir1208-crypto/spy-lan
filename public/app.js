@@ -15,9 +15,16 @@
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const GAMES = {
-    spy: { name: 'Шпион', rule: 'Все знают слово, кроме одного. Найдите его, пока он не догадался.' },
-    double: { name: 'Двойник', rule: 'У одного похожее, но другое слово. Он сам об этом не знает.' },
-    battle: { name: 'Батл', rule: 'Допиши строчку в рифму, а твой персонаж зачитает её на столе.' },
+    spy: { name: 'Шпион', emoji: '🕵️', tag: 'детектив', rule: 'Все знают слово, кроме одного. Найдите его, пока он не догадался.' },
+    double: { name: 'Двойник', emoji: '👯', tag: 'внимание', rule: 'У одного похожее, но другое слово. Он сам об этом не знает.' },
+    battle: { name: 'Батл', emoji: '🎤', tag: 'рифмы', rule: 'Допиши строчку в рифму, а твой персонаж зачитает её на столе.' },
+    crocodile: { name: 'Крокодил', emoji: '🐊', tag: 'объясни', rule: 'Один объясняет слово в чате, остальные угадывают. Называть слово нельзя.' },
+    quiz: { name: 'Викторина', emoji: '🧠', tag: 'эрудиция', rule: 'Пять вопросов с вариантами. За верный ответ 10 очков, самому быстрому — ещё 5.' },
+    letters: { name: 'Буквы', emoji: '🔤', tag: 'скорость', rule: 'Слово перемешано. Кто первый напишет разгадку в чат, тот забирает 2 очка.' },
+    who: { name: 'Кто из нас?', emoji: '👉', tag: 'голосование', rule: 'Вопрос про всех — голосуйте за того, кто подходит, и приносите ему очки.' },
+    blitz: { name: 'Блиц', emoji: '⚡', tag: 'быстрый ответ', rule: 'Короткий вопрос — кто первый напишет верный ответ в чат, тот получает 2 очка.' },
+    riddle: { name: 'Данетка', emoji: '🧩', tag: 'логика', rule: 'Странная ситуация и хост, который знает разгадку. Задавайте вопросы в чате!' },
+    fanta: { name: 'Фанты', emoji: '🎁', tag: 'задания', rule: 'Случайный игрок получает весёлое задание. Выполнил — плюс очко!' },
   };
   const scene = window.createScene($('scene')), sound = window.createSound();
   const dock = $('dock'), hud = $('hud');
@@ -112,7 +119,8 @@
     const form = el('form', { className: 'enter' }, name, invited ? null : create, el('div', { className: 'row' }, code, join), invited ? create : null);
     form.onsubmit = e => { e.preventDefault(); (code.value.length === 4 ? join : create).click(); };
     scene?.set({ view: 'home', people: [], focus: null });
-    mount('air', [], el('div', { className: 'title' }, el('h1', {}, 'Подъезд'), el('p', {}, 'Игры для своих. От 3 до 12 человек, каждый со своего телефона.')), form);
+    const chips = el('div', { className: 'home-chips', 'aria-label': 'Игры в наборе' }, Object.values(GAMES).map(g => el('span', { title: g.rule }, `${g.emoji} ${g.name}`)));
+    mount('air', [], el('div', { className: 'title' }, el('h1', {}, 'Подъезд'), el('p', {}, 'Десять игр для своих. От 3 до 12 человек, каждый со своего телефона.'), chips), form);
     return {};
   }
   let firstTime = false;
@@ -160,12 +168,13 @@
     const host = view.you.isHost, chat = chatBox('Написать соседям');
     const qr = el('div', { className: 'qr' }), link = button('Скопировать ссылку', { className: 'quiet' }, () => copy(joinLink()));
     const games = el('div', { className: 'games', role: 'group', aria: { label: 'Игра' } }), packs = el('div', { className: 'pick' }), times = el('div', { className: 'pick' }), people = el('ul', { className: 'people' });
-    const packTitle = el('h2'), settings = el('div', { className: 'settings' }, packTitle, packs, el('h2', {}, 'Сколько болтаем'), times);
+    const packTitle = el('h2'), timeTitle = el('h2', {}, 'Сколько болтаем'), settings = el('div', { className: 'settings' }, packTitle, packs, timeTitle, times);
     const start = button('Начать', { className: 'main' }, () => act('start_game')), note = el('p', { className: 'note' });
     const leave = button(host ? 'Закрыть комнату' : 'Уйти', { className: 'quiet' }, async () => { if (host && view.players.length > 1 && !confirm('Комната закроется для всех. Закрыть?')) return; const res = await act('leave'); if (res.ok) net.drop(''); });
     mount('sheet', [],
       el('div', { className: 'bar' }, button('Переодеться', { className: 'second' }, () => openWardrobe()), host ? start : null), note,
       el('div', { className: 'invite' }, el('div', {}, el('span', {}, 'Код комнаты'), el('strong', {}, view.code), link), qr),
+      el('div', { className: 'menu-head' }, el('h2', {}, 'Во что играем?'), el('span', {}, `${Object.keys(GAMES).length} игр — выбирай настроение`)),
       games, settings, el('h2', {}, 'Кто пришёл'), people, el('h2', {}, 'Чат'), chat.log, chat.form, leave);
     let drawn = '', qrFor = null;
     return { scene: () => ({ view: 'lobby', focus: null }), update() {
@@ -175,17 +184,25 @@
       link.hidden = !url;
       if (url !== qrFor) { qrFor = url; qr.hidden = !url; if (url) { const q = window.qrcode(0, 'M'); q.addData(url); q.make(); qr.innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); qr.firstChild.setAttribute('aria-label', 'QR-код для входа'); } }
       chat.update();
-      const sign = JSON.stringify([view.game, view.players.map(p => [p.id, p.name, p.online]), view.settings, view.doublePacks, host]);
+      const sign = JSON.stringify([view.game, view.players.map(p => [p.id, p.name, p.online]), view.settings, view.doublePacks, view.crocodilePacks, host]);
       if (sign === drawn) return; drawn = sign;
-      games.replaceChildren(...Object.entries(GAMES).map(([id, g]) => el('button', { type: 'button', disabled: !host, aria: { pressed: id === view.game }, onclick: () => act('set_game', { game: id }) }, el('b', {}, g.name), el('span', {}, g.rule))));
-      settings.hidden = view.game === 'battle';
-      if (!settings.hidden) {
-        const double = view.game === 'double', all = double ? view.doublePacksMeta : view.packsMeta, chosen = double ? view.doublePacks : view.settings.packs;
+      games.replaceChildren(...Object.entries(GAMES).map(([id, g]) => el('button', { type: 'button', className: 'game-card', disabled: !host, aria: { pressed: id === view.game }, onclick: () => act('set_game', { game: id }) },
+        el('span', { className: 'g-emoji', 'aria-hidden': 'true' }, g.emoji),
+        el('span', { className: 'g-body' }, el('b', {}, g.name), el('em', {}, g.tag)),
+        el('span', { className: 'g-rule' }, g.rule))));
+      const packGame = ['spy', 'double', 'crocodile'].includes(view.game);
+      settings.hidden = !packGame;
+      if (packGame) {
+        const double = view.game === 'double', croco = view.game === 'crocodile';
+        const all = double ? view.doublePacksMeta : croco ? view.crocodilePacksMeta : view.packsMeta;
+        const chosen = double ? view.doublePacks : croco ? view.crocodilePacks : view.settings.packs;
         text(packTitle, 'Темы');
         const send = list => list.length ? act('set_packs', { packs: list }) : toast('Оставь хотя бы одну тему.');
         packs.replaceChildren(...all.map(p => el('button', { type: 'button', disabled: !host, title: p.description, aria: { pressed: chosen.includes(p.id) }, onclick: () => send(chosen.includes(p.id) ? chosen.filter(x => x !== p.id) : [...chosen, p.id]) }, p.title)),
           host && chosen.length < all.length ? el('button', { type: 'button', className: 'all', onclick: () => send(all.map(p => p.id)) }, 'Выбрать все') : '');
-        times.replaceChildren(...[120, 180, 300].map(s => el('button', { type: 'button', disabled: !host, aria: { pressed: s === view.settings.discussSeconds }, onclick: () => act('set_time', { seconds: s }) }, `${s / 60} ${plural(s / 60, 'минута', 'минуты', 'минут')}`)));
+        const withTime = view.game === 'spy' || view.game === 'double';
+        timeTitle.hidden = !withTime; times.hidden = !withTime;
+        if (withTime) times.replaceChildren(...[120, 180, 300].map(s => el('button', { type: 'button', disabled: !host, aria: { pressed: s === view.settings.discussSeconds }, onclick: () => act('set_time', { seconds: s }) }, `${s / 60} ${plural(s / 60, 'минута', 'минуты', 'минут')}`)));
       }
       people.replaceChildren(...view.players.map(p => el('li', {}, el('span', {}, p.name), el('small', {}, !p.online ? 'не в сети' : p.isHost ? 'хост' : p.id === view.you.id ? 'это ты' : ''),
         host && !p.isHost ? button('Выгнать', { className: 'quiet', aria: { label: `Выгнать: ${p.name}` } }, () => act('kick', { target: p.id })) : null)));
@@ -303,29 +320,254 @@
     return { scene: () => ({ view: 'lobby', focus: null }), update() { chat.update(); text(note, `Проголосовали ${view.battle.votedCount} из ${view.battle.votersTotal}.${view.battle.myVote ? ' Можно передумать.' : ''}`); for (const b of list.children) b.setAttribute('aria-pressed', b.dataset.id === view.battle.myVote); } };
   }
 
+  /* ---------- Крокодил ---------- */
+  function crocodileScreen() {
+    const c = view.crocodile, chat = chatBox(c.youExplain ? 'Подсказка (без слова)' : 'Твоя версия…');
+    let shown = false;
+    const word = el('strong'), card = el('button', { type: 'button', className: 'card' });
+    card.append(word);
+    card.onclick = () => { shown = !shown; draw(); };
+    const lead = el('p', { className: 'hint' });
+    const skip = view.you.isHost ? button('Пропустить слово', { className: 'quiet' }, () => act('crocodile_skip')) : null;
+    function draw() { card.hidden = !c.youExplain; if (c.youExplain) text(word, shown ? c.word : 'Нажми, чтобы увидеть слово'); }
+    mount('air talk', [timer(), skip], card, lead, chat.log, chat.form);
+    draw();
+    const focus = seatOf(c.explainerId);
+    return { scene: () => ({ view: 'talk', focus: focus > 0 ? focus : null }), update() {
+      draw(); chat.update();
+      text(lead, c.youExplain ? `Тема: ${c.packTitle}. Объясняй в чате, не называя слово и однокоренные.` : `${c.explainerName} объясняет слово (${c.packTitle}). Пиши версии в чат!`);
+      layout();
+    } };
+  }
+
+  /* ---------- Викторина ---------- */
+  function quizScreen() {
+    let picked = view.quiz.myChoice;
+    const note = el('p', { className: 'note' }), list = el('div', { className: 'answers', role: 'group', aria: { label: 'Варианты ответа' } });
+    const opts = view.quiz.options.map((label, i) => button(label, { className: 'answer' }, async () => {
+      if (picked !== null) return;
+      const res = await act('quiz_answer', { choice: i });
+      if (res.ok) { picked = i; draw(); }
+    }));
+    list.append(...opts);
+    function draw() {
+      if (view.quiz.myChoice !== null && picked === null) picked = view.quiz.myChoice;
+      opts.forEach((b, i) => { b.disabled = view.quiz.youAnswered || picked !== null; b.setAttribute('aria-pressed', String(i === picked)); });
+      text(note, view.quiz.youAnswered ? `Ждём остальных: ответили ${view.quiz.answeredIds.length} из ${view.quiz.playersTotal}.` : `Ответили ${view.quiz.answeredIds.length} из ${view.quiz.playersTotal}.`);
+    }
+    mount('sheet', [timer(), el('span', { className: 'badge' }, `Вопрос ${view.quiz.index + 1} из ${view.quiz.total}`)],
+      el('h2', { className: 'quiz-q' }, view.quiz.question), list, note);
+    draw();
+    return { scene: () => ({ view: 'lobby', focus: null }), update: draw };
+  }
+  function quizRevealScreen() {
+    const q = view.quiz, rv = q.reveal, host = view.you.isHost;
+    const options = el('div', { className: 'answers' }, q.options.map((label, i) => {
+      const mine = q.myChoice === i;
+      return el('div', { className: 'answer' + (i === rv.correct ? ' right' : '') + (mine && i !== rv.correct ? ' wrong' : '') + (mine ? ' picked' : '') }, label);
+    }));
+    const rows = rv.answers.filter(a => a.choice !== null).map(a => el('li', {},
+      el('span', {}, (a.playerId === view.you.id ? 'Ты' : player(a.playerId)?.name || 'Сосед') + (a.playerId === rv.fastestId ? ' ⚡' : '')),
+      el('small', {}, q.options[a.choice]), el('b', {}, a.points ? `+${a.points}` : '0')));
+    const next = host ? button('Дальше', { className: 'main' }, () => act('quiz_next')) : el('p', { className: 'note' }, 'Следующий вопрос начнётся сам.');
+    mount('sheet', [timer(), el('span', { className: 'badge' }, `Вопрос ${q.index + 1} из ${q.total}`)],
+      el('h2', { className: 'quiz-q' }, q.question), options,
+      el('p', { className: 'note' }, rv.fastestId ? `Быстрее всех: ${rv.fastestId === view.you.id ? 'ты' : nameOf(rv.fastestId)} — бонус +5.` : 'Верных ответов нет.'),
+      rows.length ? el('ul', { className: 'people score' }, rows) : null, next);
+    return { scene: () => ({ view: 'lobby', focus: null }) };
+  }
+
+  /* ---------- Буквы ---------- */
+  function lettersScreen() {
+    const ls = view.letters, chat = chatBox('Напиши слово в чат…'), host = view.you.isHost;
+    const parts = [];
+    if (view.phase === 'letters') {
+      parts.push(el('div', { className: 'scrambled', aria: { label: 'Перемешанные буквы' } }, ls.scrambled.split('').join(' ')),
+        el('p', { className: 'hint' }, 'Угадай слово и напиши его в чат. Кто первый — тому 2 очка.'));
+    } else {
+      const rv = ls.reveal || {};
+      parts.push(el('div', { className: 'card' }, el('strong', {}, rv.word || ''),
+        el('p', {}, rv.solvedBy ? `${nameOf(rv.solvedBy)} угадал(а)!` : 'Никто не угадал.')),
+        host ? button('Дальше', { className: 'main' }, () => act('letters_next')) : el('p', { className: 'note' }, 'Дальше — само через пару секунд.'));
+    }
+    mount('air talk', [timer(), el('span', { className: 'badge' }, `Слово ${ls.index + 1} из ${ls.total}`)], ...parts, chat.log, chat.form);
+    return { scene: () => ({ view: 'talk', focus: null }), update() { chat.update(); layout(); } };
+  }
+
+  /* ---------- Кто из нас? ---------- */
+  function whoScreen() {
+    const w = view.who, list = el('div', { className: 'who-list', role: 'group', aria: { label: 'За кого голосуем' } }), note = el('p', { className: 'note' });
+    let picked = w.myVote;
+    const draw = () => {
+      const cur = view.who;
+      if (cur.myVote) picked = cur.myVote;
+      for (const b of list.children) b.setAttribute('aria-pressed', String(b.dataset.id === picked));
+      text(note, cur.myVote ? `Твой голос: ${nameOf(cur.myVote)}. Проголосовали ${cur.votedCount} из ${cur.votersTotal}.` : `Проголосовали ${cur.votedCount} из ${cur.votersTotal}.`);
+    };
+    list.append(...table().slice(1).map(p => button([el('span', { className: 'who-avatar' }, p.name.slice(0, 1).toUpperCase()), el('span', {}, p.name)], { className: 'who-btn', data: { id: p.id } }, async () => {
+      const res = await act('who_vote', { target: p.id });
+      if (res.ok) { picked = p.id; draw(); }
+    })));
+    mount('sheet', [timer(), el('span', { className: 'badge' }, `Вопрос ${w.index + 1} из ${w.total}`)],
+      el('h2', { className: 'who-q' }, w.prompt), note, list);
+    draw();
+    return { scene: () => ({ view: 'talk', focus: 0 }), update: draw };
+  }
+  function whoRevealScreen() {
+    const w = view.who, rv = w.reveal, host = view.you.isHost;
+    const rows = [...view.players].sort((a, b) => (rv.counts[b.id] || 0) - (rv.counts[a.id] || 0)).map(p => {
+      const voters = rv.rows.filter(x => x.targetId === p.id).map(x => x.voterId === view.you.id ? 'Ты' : player(x.voterId)?.name || 'Сосед');
+      return el('li', {}, el('span', {}, p.name), el('small', {}, voters.length ? voters.join(', ') : 'никто'), el('b', {}, String(rv.counts[p.id] || 0)), el('i', {}, rv.deltas[p.id] ? `+${rv.deltas[p.id]}` : ''));
+    });
+    const next = host ? button('Дальше', { className: 'main' }, () => act('who_next')) : el('p', { className: 'note' }, 'Следующий вопрос начнётся сам.');
+    mount('sheet', [timer(), el('span', { className: 'badge' }, `Вопрос ${w.index + 1} из ${w.total}`)],
+      el('h2', { className: 'who-q' }, w.prompt),
+      el('p', { className: 'hint' }, rv.top.length ? `Больше всех голосов: ${rv.top.map(nameOf).join(', ')}` : 'Никто не проголосовал.'),
+      el('ul', { className: 'people score' }, rows), next);
+    return { scene: () => ({ view: 'talk', focus: rv.top[0] ? seatOf(rv.top[0]) : 0 }) };
+  }
+
+  /* ---------- Блиц ---------- */
+  function blitzScreen() {
+    const b = view.blitz, chat = chatBox('Твой ответ…');
+    mount('air talk', [timer(), el('span', { className: 'badge' }, `Вопрос ${b.index + 1} из ${b.total}`)],
+      el('h2', { className: 'quiz-q' }, b.question),
+      el('p', { className: 'hint' }, 'Кто первый напишет правильный ответ в чат — +2 очка.'),
+      chat.log, chat.form);
+    return { scene: () => ({ view: 'talk', focus: null }), update() { chat.update(); layout(); } };
+  }
+  function blitzRevealScreen() {
+    const b = view.blitz, rv = b.reveal, host = view.you.isHost;
+    const next = host ? button('Дальше', { className: 'main' }, () => act('blitz_next')) : el('p', { className: 'note' }, 'Следующий вопрос начнётся сам.');
+    mount('sheet', [timer(), el('span', { className: 'badge' }, `Вопрос ${b.index + 1} из ${b.total}`)],
+      el('h2', { className: 'quiz-q' }, b.question),
+      el('div', { className: 'card' }, el('strong', {}, rv.answers[0]), el('p', {}, rv.winnerId ? `Быстрее всех: ${nameOf(rv.winnerId)} — +${rv.points}` : 'Никто не успел.')),
+      next);
+    return { scene: () => ({ view: 'lobby', focus: null }) };
+  }
+
+  /* ---------- Данетка ---------- */
+  function riddleScreen() {
+    const r = view.riddle, host = view.you.isHost, chat = chatBox('Спроси про «да» или «нет»…');
+    const answer = host ? el('div', { className: 'peek', hidden: true }, `Ответ (только хосту): ${r.answer}`) : null;
+    const read = host ? button('Читать ответ', { className: 'chip' }, () => { answer.hidden = !answer.hidden; layout(); }) : null;
+    const reveal = host ? button('Показать ответ', { className: 'second' }, () => act('riddle_reveal')) : null;
+    mount('air talk', [el('span', { className: 'badge' }, 'Данетка'), read],
+      el('div', { className: 'card task' }, el('strong', {}, 'Ситуация'), el('p', {}, r.question)),
+      el('p', { className: 'hint' }, host ? 'Ты знаешь разгадку. Отвечай в чате «да», «нет» или «неважно».' : 'Задавайте вопросы в чате — хост знает ответ и отвечает да/нет.'),
+      answer, chat.log, chat.form, reveal);
+    return { scene: () => ({ view: 'talk', focus: null }), update() { chat.update(); layout(); } };
+  }
+
+  /* ---------- Фанты ---------- */
+  function fantaScreen() {
+    const f = view.fanta, who = player(f.playerId), isYou = f.youAct, host = view.you.isHost;
+    const done = button('Выполнено! +1', { className: 'main' }, () => act('fanta_done', { done: true }));
+    const skip = button('Пропустить', { className: 'second' }, () => act('fanta_done', { done: false }));
+    const actions = isYou ? el('div', { className: 'bar' }, skip, done)
+      : host ? el('div', { className: 'bar' }, skip)
+      : el('p', { className: 'note' }, `Ждём: ${who?.name || 'сосед'} выполняет фант.`);
+    mount('sheet', [timer(), el('span', { className: 'badge' }, `Фант ${f.index + 1} из ${f.total}`)],
+      el('div', { className: 'card task' }, el('strong', {}, isYou ? 'Твой фант!' : `Фант для: ${who?.name || 'Соседа'}`), el('p', {}, f.task)),
+      actions);
+    return { scene: () => ({ view: 'close', focus: seatOf(f.playerId), shades: false }) };
+  }
+  function fantaRevealScreen() {
+    const f = view.fanta, rv = f.reveal || {}, host = view.you.isHost;
+    const next = host ? button('Дальше', { className: 'main' }, () => act('fanta_next')) : el('p', { className: 'note' }, 'Следующий фант начнётся сам.');
+    mount('sheet', [timer(), el('span', { className: 'badge' }, `Фант ${f.index + 1} из ${f.total}`)],
+      el('div', { className: 'card task' }, el('strong', {}, rv.done ? 'Выполнено! +1' : 'Пропущено'), el('p', {}, `${nameOf(rv.playerId)}: ${rv.task}`)),
+      next);
+    return { scene: () => ({ view: 'close', focus: seatOf(rv.playerId), shades: !rv.done }) };
+  }
+
   /* ---------- Итог ---------- */
   function resultScreen() {
-    const host = view.you.isHost, chat = chatBox('Разобрать полёты'), battle = view.game === 'battle', r = view.result, deltas = battle ? view.battle.deltas : r.deltas, votes = battle ? view.battle.votes : r.votes;
-    let title, about, star;
+    const host = view.you.isHost, chat = chatBox('Разобрать полёты'), battle = view.game === 'battle', r = view.result;
+    const deltas = battle ? view.battle.deltas : (r?.deltas || {}), votes = battle ? view.battle.votes : r?.votes;
+    let title, about, star, extra = null;
     if (battle) {
       const w = view.battle.winnerIds; star = w[0];
       title = !view.battle.verses.length ? 'Все промолчали' : !w.length ? 'Никто не голосовал' : w.length === 1 ? `${w[0] === view.you.id ? 'Ты лучше всех' : 'Лучше всех ' + nameOf(w[0])}` : 'Ничья';
       about = w.length > 1 ? `Поровну голосов: ${w.map(nameOf).join(', ')}.` : view.battle.verses.length ? 'Каждый голос даёт очко.' : 'Бывает. Попробуйте ещё раз.';
+    } else if (view.game === 'crocodile') {
+      const expl = nameOf(r.explainerId), guess = r.guesserId ? nameOf(r.guesserId) : null;
+      star = r.guesserId || r.explainerId;
+      title = `Слово «${r.word}»`;
+      about = r.outcome === 'crocodile_guessed' ? `${expl} объяснял(а), ${guess} угадал(а). +2 угадавшему, +1 объяснявшему.`
+        : r.outcome === 'crocodile_skip' ? `${expl} объяснял(а), слово пропущено.`
+        : `Никто не угадал. ${expl} объяснял(а), время вышло.`;
+    } else if (view.game === 'quiz') {
+      const top = Math.max(0, ...view.players.map(p => p.score));
+      const winners = view.players.filter(p => p.score === top && top > 0);
+      star = winners[0]?.id;
+      title = !winners.length ? 'Никто не набрал очков' : winners.length === 1 ? (winners[0].id === view.you.id ? 'Ты лучший!' : `Победитель: ${winners[0].name}`) : 'Ничья';
+      about = `Викторина: ${r.questionsCount} вопросов. За верный ответ 10, быстрее всех — ещё 5.`;
+    } else if (view.game === 'letters') {
+      const results = r.results || [], solved = results.filter(x => x.solvedBy);
+      const top = Math.max(0, ...view.players.map(p => p.score));
+      const winners = view.players.filter(p => p.score === top && top > 0);
+      star = winners[0]?.id;
+      title = !winners.length ? 'Никто не угадал' : winners.length === 1 ? (winners[0].id === view.you.id ? 'Ты лучше всех!' : `Лучше всех ${winners[0].name}`) : 'Ничья';
+      about = `Разгадано слов: ${solved.length} из ${results.length}.`;
+      extra = el('div', { className: 'verses' }, results.map(x => el('div', { className: 'verse-card' },
+        el('b', {}, x.word), el('span', {}, x.solvedBy ? `${nameOf(x.solvedBy)} — +2` : 'никто не угадал'))));
+    } else if (view.game === 'who') {
+      const top = Math.max(0, ...view.players.map(p => p.score));
+      const winners = view.players.filter(p => p.score === top && top > 0);
+      star = winners[0]?.id;
+      title = !winners.length ? 'Никто не набрал очков' : winners.length === 1 ? (winners[0].id === view.you.id ? 'Ты звезда вечера!' : `Звезда вечера: ${winners[0].name}`) : 'Ничья';
+      about = `«Кто из нас?»: ${r.promptsCount} вопросов. Каждый голос приносит тому, за кого голосовали, очко.`;
+    } else if (view.game === 'blitz') {
+      const results = r.results || [];
+      const top = Math.max(0, ...view.players.map(p => p.score));
+      const winners = view.players.filter(p => p.score === top && top > 0);
+      star = winners[0]?.id;
+      title = !winners.length ? 'Никто не набрал очков' : winners.length === 1 ? (winners[0].id === view.you.id ? 'Ты быстрее всех!' : `Быстрее всех: ${winners[0].name}`) : 'Ничья';
+      about = `Блиц: ${results.length} вопросов. Первый верный ответ в чат — 2 очка.`;
+      extra = el('div', { className: 'verses' }, results.map(x => el('div', { className: 'verse-card' },
+        el('b', {}, x.q), el('span', {}, x.winnerId ? `${nameOf(x.winnerId)} — +2 (${x.answers[0]})` : `никто не ответил (${x.answers[0]})`))));
+    } else if (view.game === 'riddle') {
+      title = 'А вот и разгадка!'; star = null; about = r.question;
+      extra = el('div', { className: 'card task' }, el('strong', {}, 'Ответ'), el('p', {}, r.answer));
+    } else if (view.game === 'fanta') {
+      const results = r.results || [], doneCount = results.filter(x => x.done).length;
+      const top = Math.max(0, ...view.players.map(p => p.score));
+      const winners = view.players.filter(p => p.score === top && top > 0);
+      star = winners[0]?.id;
+      title = !winners.length ? 'Никто не решился' : winners.length === 1 ? (winners[0].id === view.you.id ? 'Ты герой вечера!' : `Герой вечера: ${winners[0].name}`) : 'Ничья';
+      about = `Фанты: выполнено ${doneCount} из ${results.length}. За каждый фант +1.`;
+      extra = el('div', { className: 'verses' }, results.map(x => el('div', { className: 'verse-card' },
+        el('b', {}, nameOf(x.playerId)), el('span', {}, `${x.task} — ${x.done ? 'выполнено (+1)' : 'пропущено'}`))));
     } else {
       star = r.spyId; const you = star === view.you.id, name = nameOf(star), caught = r.accusedId === star;
       if (view.game === 'double') { title = you ? 'Двойником был ты' : `Двойник: ${name}`; about = `У всех «${r.word}», у двойника «${r.doubleWord}». ${caught ? 'Раскрыли.' : 'Не раскрыли, два очка двойнику.'}`; }
       else { title = you ? 'Шпионом был ты' : `Шпион: ${name}`; about = `Слово «${r.word}». ${!caught ? 'Шпион ушёл.' : r.guessCorrect ? 'Поймали, но слово угадано.' : r.guessTimedOut ? 'Поймали, время вышло.' : r.guessChoice ? `Поймали. Ответ шпиона: «${r.guessChoice}».` : 'Поймали.'}`; }
     }
-    const rows = [...view.players].sort((a, b) => b.score - a.score).map(p => { const v = votes.find(x => x.voterId === p.id); return el('li', {}, el('span', {}, p.name), el('small', {}, v ? `голос: ${player(v.targetId)?.name || 'ушёл'}` : 'без голоса'), el('b', {}, String(p.score)), el('i', {}, deltas[p.id] ? `+${deltas[p.id]}` : '')); });
+    const rows = [...view.players].sort((a, b) => b.score - a.score).map(p => {
+      const v = votes?.find(x => x.voterId === p.id);
+      const sub = votes ? (v ? `голос: ${player(v.targetId)?.name || 'ушёл'}` : 'без голоса')
+        : view.game === 'quiz' ? `верно: ${(r.correctCounts || {})[p.id] || 0} из ${r.questionsCount}` : null;
+      return el('li', {}, el('span', {}, p.name), sub ? el('small', {}, sub) : null, el('b', {}, String(p.score)), el('i', {}, deltas[p.id] ? `+${deltas[p.id]}` : ''));
+    });
     mount('sheet', [el('span', { className: 'badge' }, `Раунд ${view.round}`)], el('h2', { className: 'big' }, title), el('p', {}, about),
       host ? el('div', { className: 'bar' }, button('В комнату', { className: 'second' }, () => act('to_lobby')), button('Ещё раунд', { className: 'main' }, () => act('next_round'))) : el('p', { className: 'note' }, 'Следующий раунд запускает хост.'),
       battle && view.battle.verses.length ? el('div', { className: 'verses' }, view.battle.verses.filter(v => view.battle.winnerIds.includes(v.playerId)).map(v => el('div', { className: 'verse-card' }, el('b', {}, player(v.playerId)?.name), v.text.map(l => el('span', { className: l.own ? 'own' : '' }, l.text))))) : null,
-      el('ul', { className: 'people score' }, rows), el('h2', {}, 'Чат'), chat.log, chat.form, el('div', { className: 'bar' }, button('Переодеться', { className: 'quiet' }, () => openWardrobe()), host ? null : button('Уйти', { className: 'quiet' }, async () => { const res = await act('leave'); if (res.ok) net.drop(''); })));
+      extra,
+      view.game !== 'riddle' ? el('ul', { className: 'people score' }, rows) : null,
+      el('h2', {}, 'Чат'), chat.log, chat.form, el('div', { className: 'bar' }, button('Переодеться', { className: 'quiet' }, () => openWardrobe()), host ? null : button('Уйти', { className: 'quiet' }, async () => { const res = await act('leave'); if (res.ok) net.drop(''); })));
     return { scene: () => star && seatOf(star) >= 0 ? { view: 'close', focus: seatOf(star), shades: true } : { view: 'lobby', focus: null }, update: chat.update };
   }
 
   /* ---------- Главный цикл ---------- */
-  const SCREENS = { lobby: lobbyScreen, roles: rolesScreen, discuss: discussScreen, voting: voteScreen, spy_guess: guessScreen, battle_write: writeScreen, battle_perform: performScreen, battle_vote: verseVoteScreen, result: resultScreen };
+  const SCREENS = {
+    lobby: lobbyScreen, roles: rolesScreen, discuss: discussScreen, voting: voteScreen, spy_guess: guessScreen,
+    battle_write: writeScreen, battle_perform: performScreen, battle_vote: verseVoteScreen,
+    crocodile: crocodileScreen, quiz: quizScreen, quiz_reveal: quizRevealScreen,
+    letters: lettersScreen, letters_reveal: lettersScreen,
+    who_vote: whoScreen, who_reveal: whoRevealScreen, blitz: blitzScreen, blitz_reveal: blitzRevealScreen,
+    riddle: riddleScreen, fanta: fantaScreen, fanta_reveal: fantaRevealScreen, result: resultScreen,
+  };
   function names() {
     const visible = !wardrobe && ['lobby', 'voting', 'roles'].includes(view?.phase), list = visible ? table() : [], sign = list.map(p => p.name).join('\n');
     $('names').hidden = !visible;
@@ -334,7 +576,7 @@
   function render() {
     if (wardrobe) return;
     const people = table().map(p => ({ id: p.id, look: p.look }));
-    const next = `${view.phase}:${view.round}:${view.battle?.index ?? ''}:${view.you.isHost}`;
+    const next = `${view.phase}:${view.round}:${view.battle?.index ?? ''}:${view.quiz?.index ?? ''}:${view.letters?.index ?? ''}:${view.who?.index ?? ''}:${view.blitz?.index ?? ''}:${view.fanta?.index ?? ''}:${view.you.isHost}`;
     names();
     if (next !== key) {
       screen?.leave?.(); key = next; if (document.activeElement !== document.body) document.activeElement?.blur();

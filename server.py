@@ -30,7 +30,17 @@ PUBLIC_DIR = os.path.join(BASE_DIR, "public")
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from content import BATTLE_SETUPS, DOUBLE_PACKS  # noqa: E402
+from content import (  # noqa: E402
+    BATTLE_SETUPS,
+    BLITZ_QUESTIONS,
+    DOUBLE_PACKS,
+    EXPLAIN_PACKS,
+    FANTA_TASKS,
+    LETTERS_WORDS,
+    QUIZ_QUESTIONS,
+    RIDDLES,
+    WHO_PROMPTS,
+)
 
 # ============================================================
 #  КОНТЕНТ: ТЕМЫ И СЛОВА
@@ -270,6 +280,17 @@ DOUBLE_PACKS_META = [
     for pack in DOUBLE_PACKS
 ]
 
+EXPLAIN_PACKS_BY_ID = {pack["id"]: pack for pack in EXPLAIN_PACKS}
+EXPLAIN_PACKS_META = [
+    {
+        "id": pack["id"],
+        "title": pack["title"],
+        "description": pack["description"],
+        "count": len(pack["words"]),
+    }
+    for pack in EXPLAIN_PACKS
+]
+
 # ============================================================
 #  КОНСТАНТЫ И СОСТОЯНИЕ
 # ============================================================
@@ -287,14 +308,48 @@ ROOM_MAX_AGE_SECONDS = 6 * 3600
 CHAT_MAX_LEN = 300
 CHAT_HISTORY_LIMIT = 150
 CHAT_VIEW_LIMIT = 60
-CHAT_PHASES = ("lobby", "discuss", "voting", "battle_vote", "result")
+CHAT_PHASES = (
+    "lobby", "discuss", "voting", "battle_vote", "crocodile",
+    "letters", "letters_reveal", "blitz", "blitz_reveal", "riddle", "result",
+)
 
-GAMES = ("spy", "double", "battle")
+GAMES = (
+    "spy", "double", "battle", "crocodile", "quiz", "letters",
+    "who", "blitz", "riddle", "fanta",
+)
 
 BATTLE_LINE_MAX = 80
 BATTLE_BEAT_MS = 682  # 88 ударов в минуту
 BATTLE_VOTE_SECONDS = 60
 BATTLE_CHEERS_PER_PLAYER = 5
+
+CROCODILE_SECONDS = 90
+CROCODILE_GUESS_POINTS = 2
+CROCODILE_EXPLAINER_POINTS = 1
+
+QUIZ_ROUND_QUESTIONS = 5
+QUIZ_QUESTION_SECONDS = 20
+QUIZ_REVEAL_SECONDS = 4.5
+QUIZ_BASE_POINTS = 10
+QUIZ_SPEED_BONUS = 5
+
+LETTERS_ROUND_WORDS = 5
+LETTERS_WORD_SECONDS = 35
+LETTERS_REVEAL_SECONDS = 2.5
+LETTERS_POINTS = 2
+
+WHO_ROUND_PROMPTS = 5
+WHO_VOTE_SECONDS = 20
+WHO_REVEAL_SECONDS = 4.5
+
+BLITZ_ROUND_QUESTIONS = 5
+BLITZ_QUESTION_SECONDS = 30
+BLITZ_REVEAL_SECONDS = 3
+BLITZ_POINTS = 2
+
+FANTA_ROUND_TASKS = 6
+FANTA_SECONDS = 60
+FANTA_REVEAL_SECONDS = 2.5
 
 # Сколько вариантов у каждой части персонажа. Списки самих вариантов лежат в public/looks.js,
 # тест сверяет их длину с этими числами.
@@ -385,8 +440,18 @@ class Room:
         self.packs = [pack["id"] for pack in PACKS]
         self.game = "spy"
         self.double_packs = [pack["id"] for pack in DOUBLE_PACKS]
+        self.crocodile_packs = [pack["id"] for pack in EXPLAIN_PACKS]
         self.discuss_seconds = 180
         self.battle = None
+        self.crocodile = None
+        self.quiz = None
+        self.letters = None
+        self.who = None
+        self.blitz = None
+        self.riddle = None
+        self.fanta = None
+        self.recent_riddles = []
+        self.last_explainer_id = None
         self.recent_setups = []
         self.secret = None
         self.spy_id = None
@@ -516,6 +581,32 @@ def secret_pack(room):
     return packs[room.secret["pack_id"]]
 
 
+def normalize_words(text):
+    """Нижний регистр, ё→е, только буквы и цифры через один пробел."""
+    lowered = text.lower().replace("ё", "е")
+    return " ".join("".join(ch if ch.isalnum() else " " for ch in lowered).split())
+
+
+def contains_word(text, word):
+    needle = normalize_words(word)
+    if not needle:
+        return False
+    return f" {needle} " in f" {normalize_words(text)} "
+
+
+def scramble_word(word):
+    letters = list(word.upper())
+    if len(letters) < 2:
+        return "".join(letters)
+    original = "".join(letters)
+    for _ in range(20):
+        random.shuffle(letters)
+        candidate = "".join(letters)
+        if candidate != original:
+            return candidate
+    return original[::-1]
+
+
 def build_battle_view(room, viewer_id):
     battle = room.battle
     verses = battle["verses"]
@@ -602,6 +693,8 @@ def build_view(room, viewer_id):
         "packsMeta": PACKS_META,
         "doublePacks": list(room.double_packs),
         "doublePacksMeta": DOUBLE_PACKS_META,
+        "crocodilePacks": list(room.crocodile_packs),
+        "crocodilePacksMeta": EXPLAIN_PACKS_META,
         "phaseEndsAt": room.phase_end_at,
         "timerSeconds": {"discuss": room.discuss_seconds, "spyGuess": SPY_GUESS_SECONDS},
     }
@@ -658,8 +751,193 @@ def build_view(room, viewer_id):
         if viewer_id == room.spy_id:
             view["guessOptions"] = list(room.guess_options)
 
+    if phase == "crocodile" and room.crocodile:
+        c = room.crocodile
+        explainer = room.players.get(c["explainer_id"])
+        pack = EXPLAIN_PACKS_BY_ID[c["pack_id"]]
+        data = {
+            "explainerId": c["explainer_id"],
+            "explainerName": explainer["name"] if explainer else "",
+            "packTitle": pack["title"],
+            "packEmoji": pack.get("emoji", ""),
+            "youExplain": viewer_id == c["explainer_id"],
+        }
+        if viewer_id == c["explainer_id"]:
+            data["word"] = c["word"]
+        view["crocodile"] = data
+
+    if phase in ("quiz", "quiz_reveal") and room.quiz:
+        qz = room.quiz
+        question = qz["questions"][qz["index"]]
+        online = online_ids(room)
+        mine = qz["answers"].get(viewer_id)
+        data = {
+            "index": qz["index"],
+            "total": len(qz["questions"]),
+            "question": question["q"],
+            "options": list(question["options"]),
+            "answeredIds": [pid for pid in room.order if pid in qz["answers"]],
+            "playersTotal": len(online),
+            "youAnswered": mine is not None,
+            "myChoice": mine["choice"] if mine else None,
+        }
+        if phase == "quiz_reveal" and qz["reveal"]:
+            data["reveal"] = {
+                "correct": qz["reveal"]["correct"],
+                "fastestId": qz["reveal"]["fastestId"],
+                "answers": [dict(a) for a in qz["reveal"]["answers"]],
+            }
+        view["quiz"] = data
+
+    if phase in ("letters", "letters_reveal") and room.letters:
+        ls = room.letters
+        data = {"index": ls["index"], "total": len(ls["words"])}
+        if phase == "letters":
+            data["scrambled"] = ls["scrambles"][ls["index"]]
+        if phase == "letters_reveal" and ls["reveal"]:
+            data["reveal"] = {
+                "word": ls["reveal"]["word"],
+                "solvedBy": ls["reveal"]["solvedBy"],
+            }
+        view["letters"] = data
+
+    if phase in ("who_vote", "who_reveal") and room.who:
+        who = room.who
+        online = online_ids(room)
+        data = {
+            "index": who["index"],
+            "total": len(who["prompts"]),
+            "prompt": who["prompts"][who["index"]],
+            "myVote": who["votes"].get(viewer_id),
+            "votedCount": sum(1 for pid in online if pid in who["votes"]),
+            "votersTotal": len(online),
+        }
+        if phase == "who_reveal" and who["reveal"]:
+            data["reveal"] = {
+                "rows": [dict(row) for row in who["reveal"]["rows"]],
+                "counts": dict(who["reveal"]["counts"]),
+                "top": list(who["reveal"]["top"]),
+                "deltas": dict(who["reveal"]["deltas"]),
+            }
+        view["who"] = data
+
+    if phase in ("blitz", "blitz_reveal") and room.blitz:
+        question = room.blitz["questions"][room.blitz["index"]]
+        data = {
+            "index": room.blitz["index"],
+            "total": len(room.blitz["questions"]),
+            "question": question["q"],
+        }
+        if phase == "blitz_reveal" and room.blitz["reveal"]:
+            data["reveal"] = {
+                "answers": list(room.blitz["reveal"]["answers"]),
+                "winnerId": room.blitz["reveal"]["winnerId"],
+                "points": room.blitz["reveal"]["points"],
+            }
+        view["blitz"] = data
+
+    if phase in ("riddle", "result") and room.riddle and phase == "riddle":
+        data = {"question": room.riddle["q"]}
+        if viewer_id == room.host_id:
+            data["answer"] = room.riddle["a"]
+        view["riddle"] = data
+
+    if phase in ("fanta", "fanta_reveal") and room.fanta:
+        fanta = room.fanta
+        data = {
+            "index": fanta["index"],
+            "total": len(fanta["tasks"]),
+            "task": fanta["tasks"][fanta["index"]],
+            "playerId": fanta["playerId"],
+            "youAct": viewer_id == fanta["playerId"],
+        }
+        if phase == "fanta_reveal" and fanta["reveal"]:
+            data["reveal"] = dict(fanta["reveal"])
+        view["fanta"] = data
+
     if room.battle:
         view["battle"] = build_battle_view(room, viewer_id)
+
+    if phase == "result" and room.who is not None:
+        view["result"] = {
+            "game": "who",
+            "outcome": room.outcome,
+            "promptsCount": len(room.who["prompts"]),
+            "deltas": {
+                pid: delta for pid, delta in room.deltas.items() if pid in room.players
+            },
+        }
+    elif phase == "result" and room.blitz is not None:
+        view["result"] = {
+            "game": "blitz",
+            "outcome": room.outcome,
+            "results": [
+                {"q": item["q"], "answers": list(item["answers"]), "winnerId": item["winnerId"]}
+                for item in room.blitz["results"]
+            ],
+            "deltas": {
+                pid: delta for pid, delta in room.deltas.items() if pid in room.players
+            },
+        }
+    elif phase == "result" and room.riddle is not None:
+        view["result"] = {
+            "game": "riddle",
+            "outcome": room.outcome,
+            "question": room.riddle["q"],
+            "answer": room.riddle["a"],
+            "deltas": {
+                pid: delta for pid, delta in room.deltas.items() if pid in room.players
+            },
+        }
+    elif phase == "result" and room.fanta is not None:
+        view["result"] = {
+            "game": "fanta",
+            "outcome": room.outcome,
+            "results": [dict(item) for item in room.fanta["results"]],
+            "deltas": {
+                pid: delta for pid, delta in room.deltas.items() if pid in room.players
+            },
+        }
+    elif phase == "result" and room.crocodile is not None:
+        c = room.crocodile
+        pack = EXPLAIN_PACKS_BY_ID[c["pack_id"]]
+        view["result"] = {
+            "game": "crocodile",
+            "outcome": room.outcome,
+            "word": c["word"],
+            "explainerId": c["explainer_id"],
+            "guesserId": c["guesser_id"],
+            "packTitle": pack["title"],
+            "deltas": {
+                pid: delta for pid, delta in room.deltas.items() if pid in room.players
+            },
+        }
+    elif phase == "result" and room.quiz is not None:
+        qz = room.quiz
+        view["result"] = {
+            "game": "quiz",
+            "outcome": room.outcome,
+            "questionsCount": len(qz["questions"]),
+            "correctCounts": {
+                pid: count for pid, count in qz["correct_counts"].items() if pid in room.players
+            },
+            "deltas": {
+                pid: delta for pid, delta in room.deltas.items() if pid in room.players
+            },
+        }
+    elif phase == "result" and room.letters is not None:
+        ls = room.letters
+        view["result"] = {
+            "game": "letters",
+            "outcome": room.outcome,
+            "results": [
+                {"word": item["word"], "solvedBy": item["solvedBy"]}
+                for item in ls["results"]
+            ],
+            "deltas": {
+                pid: delta for pid, delta in room.deltas.items() if pid in room.players
+            },
+        }
 
     if phase == "result" and room.secret:
         pack = secret_pack(room)
@@ -755,8 +1033,44 @@ def pick_secret_locked(room):
 def start_round_locked(room):
     cancel_room_timer_locked(room)
     room.round += 1
+    room.chat = []
+    room.outcome = None
+    room.deltas = {}
+    room.votes = {}
+    room.phase_end_at = None
+    room.battle = None
+    room.crocodile = None
+    room.quiz = None
+    room.letters = None
+    room.who = None
+    room.blitz = None
+    room.riddle = None
+    room.fanta = None
+    room.secret = None
+    room.spy_id = None
     if room.game == "battle":
         start_battle_locked(room)
+        return
+    if room.game == "crocodile":
+        start_crocodile_locked(room)
+        return
+    if room.game == "quiz":
+        start_quiz_locked(room)
+        return
+    if room.game == "letters":
+        start_letters_locked(room)
+        return
+    if room.game == "who":
+        start_who_locked(room)
+        return
+    if room.game == "blitz":
+        start_blitz_locked(room)
+        return
+    if room.game == "riddle":
+        start_riddle_locked(room)
+        return
+    if room.game == "fanta":
+        start_fanta_locked(room)
         return
     pick_secret_locked(room)
 
@@ -1013,6 +1327,545 @@ def on_battle_vote_timeout(room):
         broadcast_locked(room)
 
 
+# ---------- «Крокодил» ----------
+
+
+def pick_explain_word_locked(room):
+    items = [
+        (pack["id"], word)
+        for pack in EXPLAIN_PACKS
+        if pack["id"] in room.crocodile_packs
+        for word in pack["words"]
+    ]
+    if not items:
+        raise ActionError("Не выбрано ни одной темы для игры.")
+    recent = set(room.recent_words)
+    pool = [item for item in items if item[1] not in recent]
+    if not pool:
+        room.recent_words = []
+        pool = items
+    pack_id, word = random.choice(pool)
+    room.recent_words.append(word)
+    if len(room.recent_words) > 60:
+        room.recent_words = room.recent_words[-60:]
+    return pack_id, word
+
+
+def start_crocodile_locked(room):
+    pack_id, word = pick_explain_word_locked(room)
+    candidates = list(room.order)
+    if len(candidates) > 1 and room.last_explainer_id in candidates:
+        candidates = [pid for pid in candidates if pid != room.last_explainer_id]
+    explainer_id = random.choice(candidates)
+    room.last_explainer_id = explainer_id
+    room.crocodile = {
+        "explainer_id": explainer_id,
+        "word": word,
+        "pack_id": pack_id,
+        "guesser_id": None,
+    }
+    room.deltas = {pid: 0 for pid in room.order}
+    room.phase = "crocodile"
+    room.phase_end_at = now_ms() + CROCODILE_SECONDS * 1000
+    schedule_room_timer_locked(room, CROCODILE_SECONDS, on_crocodile_timeout)
+
+
+def finish_crocodile_locked(room, outcome):
+    cancel_room_timer_locked(room)
+    c = room.crocodile
+    deltas = {pid: 0 for pid in room.order}
+    if outcome == "crocodile_guessed":
+        guesser = c["guesser_id"]
+        explainer = c["explainer_id"]
+        if guesser in deltas:
+            deltas[guesser] += CROCODILE_GUESS_POINTS
+        if explainer in deltas:
+            deltas[explainer] += CROCODILE_EXPLAINER_POINTS
+    for pid, delta in deltas.items():
+        room.players[pid]["score"] += delta
+    room.deltas = deltas
+    room.outcome = outcome
+    room.phase = "result"
+    room.phase_end_at = None
+
+
+def on_crocodile_timeout(room):
+    if room.phase != "crocodile":
+        return
+    finish_crocodile_locked(room, "crocodile_timeout")
+    broadcast_locked(room)
+
+
+# ---------- «Викторина» ----------
+
+
+def start_quiz_locked(room):
+    count = min(QUIZ_ROUND_QUESTIONS, len(QUIZ_QUESTIONS))
+    picked = random.sample(QUIZ_QUESTIONS, count)
+    questions = []
+    for item in picked:
+        pairs = [(text, index == item["correct"]) for index, text in enumerate(item["options"])]
+        random.shuffle(pairs)
+        options = [text for text, _ in pairs]
+        correct = next(index for index, (_, ok) in enumerate(pairs) if ok)
+        questions.append({"q": item["q"], "options": options, "correct": correct})
+    room.quiz = {
+        "questions": questions,
+        "index": 0,
+        "answers": {},
+        "reveal": None,
+        "started_at": None,
+        "correct_counts": {pid: 0 for pid in room.order},
+    }
+    room.deltas = {pid: 0 for pid in room.order}
+    start_quiz_question_locked(room)
+
+
+def start_quiz_question_locked(room):
+    quiz = room.quiz
+    quiz["answers"] = {}
+    quiz["reveal"] = None
+    quiz["started_at"] = now_ms()
+    room.phase = "quiz"
+    room.phase_end_at = quiz["started_at"] + QUIZ_QUESTION_SECONDS * 1000
+    schedule_room_timer_locked(room, QUIZ_QUESTION_SECONDS, on_quiz_question_timeout)
+
+
+def maybe_reveal_quiz_locked(room):
+    if room.phase != "quiz" or not room.quiz:
+        return False
+    online = online_ids(room)
+    if not online or not all(pid in room.quiz["answers"] for pid in online):
+        return False
+    quiz_reveal_locked(room)
+    return True
+
+
+def quiz_reveal_locked(room):
+    cancel_room_timer_locked(room)
+    quiz = room.quiz
+    question = quiz["questions"][quiz["index"]]
+    correct_index = question["correct"]
+    correct_ids = [
+        pid for pid in room.order
+        if pid in quiz["answers"] and quiz["answers"][pid]["choice"] == correct_index
+    ]
+    fastest = None
+    if correct_ids:
+        order_index = {pid: i for i, pid in enumerate(room.order)}
+        fastest = min(correct_ids, key=lambda pid: (quiz["answers"][pid]["ms"], order_index[pid]))
+    rows = []
+    for pid in room.order:
+        ans = quiz["answers"].get(pid)
+        points = 0
+        if ans is not None:
+            is_correct = ans["choice"] == correct_index
+            if is_correct:
+                points += QUIZ_BASE_POINTS
+                quiz["correct_counts"][pid] = quiz["correct_counts"].get(pid, 0) + 1
+            if pid == fastest:
+                points += QUIZ_SPEED_BONUS
+            if points:
+                room.players[pid]["score"] += points
+                room.deltas[pid] = room.deltas.get(pid, 0) + points
+            rows.append({
+                "playerId": pid,
+                "choice": ans["choice"],
+                "correct": is_correct,
+                "ms": ans["ms"],
+                "points": points,
+            })
+        else:
+            rows.append({
+                "playerId": pid,
+                "choice": None,
+                "correct": False,
+                "ms": None,
+                "points": 0,
+            })
+    quiz["reveal"] = {
+        "correct": correct_index,
+        "fastestId": fastest,
+        "answers": rows,
+    }
+    room.phase = "quiz_reveal"
+    room.phase_end_at = now_ms() + QUIZ_REVEAL_SECONDS * 1000
+    schedule_room_timer_locked(room, QUIZ_REVEAL_SECONDS, on_quiz_reveal_timeout)
+
+
+def finish_quiz_locked(room):
+    cancel_room_timer_locked(room)
+    room.phase = "result"
+    room.phase_end_at = None
+    room.outcome = "quiz_done"
+
+
+def advance_quiz_locked(room):
+    if room.phase != "quiz_reveal" or not room.quiz:
+        return False
+    if room.quiz["index"] + 1 < len(room.quiz["questions"]):
+        room.quiz["index"] += 1
+        start_quiz_question_locked(room)
+    else:
+        finish_quiz_locked(room)
+    return True
+
+
+def on_quiz_question_timeout(room):
+    if room.phase == "quiz" and room.quiz:
+        quiz_reveal_locked(room)
+        broadcast_locked(room)
+
+
+def on_quiz_reveal_timeout(room):
+    if room.phase == "quiz_reveal" and room.quiz:
+        advance_quiz_locked(room)
+        broadcast_locked(room)
+
+
+# ---------- «Буквы» ----------
+
+
+def start_letters_locked(room):
+    count = min(LETTERS_ROUND_WORDS, len(LETTERS_WORDS))
+    words = random.sample(LETTERS_WORDS, count)
+    room.letters = {
+        "words": words,
+        "scrambles": [scramble_word(word) for word in words],
+        "index": 0,
+        "reveal": None,
+        "results": [],
+    }
+    room.deltas = {pid: 0 for pid in room.order}
+    start_letters_word_locked(room)
+
+
+def start_letters_word_locked(room):
+    room.letters["reveal"] = None
+    room.phase = "letters"
+    room.phase_end_at = now_ms() + LETTERS_WORD_SECONDS * 1000
+    schedule_room_timer_locked(room, LETTERS_WORD_SECONDS, on_letters_timeout)
+
+
+def letters_reveal_locked(room, solved_by):
+    cancel_room_timer_locked(room)
+    ls = room.letters
+    word = ls["words"][ls["index"]]
+    ls["reveal"] = {"word": word, "solvedBy": solved_by}
+    ls["results"].append({"word": word, "solvedBy": solved_by})
+    if solved_by is not None and solved_by in room.players:
+        room.players[solved_by]["score"] += LETTERS_POINTS
+        room.deltas[solved_by] = room.deltas.get(solved_by, 0) + LETTERS_POINTS
+    room.phase = "letters_reveal"
+    room.phase_end_at = now_ms() + LETTERS_REVEAL_SECONDS * 1000
+    schedule_room_timer_locked(room, LETTERS_REVEAL_SECONDS, on_letters_reveal_timeout)
+
+
+def finish_letters_locked(room):
+    cancel_room_timer_locked(room)
+    room.phase = "result"
+    room.phase_end_at = None
+    room.outcome = "letters_done"
+
+
+def advance_letters_locked(room):
+    if room.phase != "letters_reveal" or not room.letters:
+        return False
+    if room.letters["index"] + 1 < len(room.letters["words"]):
+        room.letters["index"] += 1
+        start_letters_word_locked(room)
+    else:
+        finish_letters_locked(room)
+    return True
+
+
+def on_letters_timeout(room):
+    if room.phase == "letters" and room.letters:
+        letters_reveal_locked(room, None)
+        broadcast_locked(room)
+
+
+def on_letters_reveal_timeout(room):
+    if room.phase == "letters_reveal" and room.letters:
+        advance_letters_locked(room)
+        broadcast_locked(room)
+
+
+# ---------- «Кто из нас?» ----------
+
+
+def start_who_locked(room):
+    count = min(WHO_ROUND_PROMPTS, len(WHO_PROMPTS))
+    room.who = {
+        "prompts": random.sample(WHO_PROMPTS, count),
+        "index": 0,
+        "votes": {},
+        "reveal": None,
+        "started_at": None,
+    }
+    room.deltas = {pid: 0 for pid in room.order}
+    start_who_prompt_locked(room)
+
+
+def start_who_prompt_locked(room):
+    room.who["votes"] = {}
+    room.who["reveal"] = None
+    room.who["started_at"] = now_ms()
+    room.phase = "who_vote"
+    room.phase_end_at = room.who["started_at"] + WHO_VOTE_SECONDS * 1000
+    schedule_room_timer_locked(room, WHO_VOTE_SECONDS, on_who_vote_timeout)
+
+
+def maybe_reveal_who_locked(room):
+    if room.phase != "who_vote" or not room.who:
+        return False
+    online = online_ids(room)
+    if not online or not all(pid in room.who["votes"] for pid in online):
+        return False
+    who_reveal_locked(room)
+    return True
+
+
+def who_reveal_locked(room):
+    cancel_room_timer_locked(room)
+    who = room.who
+    counts = Counter(who["votes"].values())
+    rows = [
+        {"voterId": voter, "targetId": target}
+        for voter, target in who["votes"].items()
+        if voter in room.players and target in room.players
+    ]
+    step = {pid: 0 for pid in room.order}
+    for target, count in counts.items():
+        if target in room.players:
+            room.players[target]["score"] += count
+            room.deltas[target] = room.deltas.get(target, 0) + count
+            step[target] += count
+    top_score = max(counts.values(), default=0)
+    who["reveal"] = {
+        "rows": rows,
+        "counts": {pid: counts.get(pid, 0) for pid in room.order},
+        "top": [pid for pid in room.order if top_score and counts.get(pid, 0) == top_score],
+        "deltas": step,
+    }
+    room.phase = "who_reveal"
+    room.phase_end_at = now_ms() + WHO_REVEAL_SECONDS * 1000
+    schedule_room_timer_locked(room, WHO_REVEAL_SECONDS, on_who_reveal_timeout)
+
+
+def finish_who_locked(room):
+    cancel_room_timer_locked(room)
+    room.phase = "result"
+    room.phase_end_at = None
+    room.outcome = "who_done"
+
+
+def advance_who_locked(room):
+    if room.phase != "who_reveal" or not room.who:
+        return False
+    if room.who["index"] + 1 < len(room.who["prompts"]):
+        room.who["index"] += 1
+        start_who_prompt_locked(room)
+    else:
+        finish_who_locked(room)
+    return True
+
+
+def on_who_vote_timeout(room):
+    if room.phase == "who_vote" and room.who:
+        who_reveal_locked(room)
+        broadcast_locked(room)
+
+
+def on_who_reveal_timeout(room):
+    if room.phase == "who_reveal" and room.who:
+        advance_who_locked(room)
+        broadcast_locked(room)
+
+
+# ---------- «Блиц» ----------
+
+
+def start_blitz_locked(room):
+    count = min(BLITZ_ROUND_QUESTIONS, len(BLITZ_QUESTIONS))
+    picked = random.sample(BLITZ_QUESTIONS, count)
+    room.blitz = {
+        "questions": [
+            {"q": item["q"], "answers": list(item["answers"])}
+            for item in picked
+        ],
+        "index": 0,
+        "reveal": None,
+        "results": [],
+    }
+    room.deltas = {pid: 0 for pid in room.order}
+    start_blitz_question_locked(room)
+
+
+def start_blitz_question_locked(room):
+    room.blitz["reveal"] = None
+    room.phase = "blitz"
+    room.phase_end_at = now_ms() + BLITZ_QUESTION_SECONDS * 1000
+    schedule_room_timer_locked(room, BLITZ_QUESTION_SECONDS, on_blitz_timeout)
+
+
+def blitz_reveal_locked(room, winner_id):
+    cancel_room_timer_locked(room)
+    blitz = room.blitz
+    question = blitz["questions"][blitz["index"]]
+    winner = winner_id if winner_id in room.players else None
+    if winner is not None:
+        room.players[winner]["score"] += BLITZ_POINTS
+        room.deltas[winner] = room.deltas.get(winner, 0) + BLITZ_POINTS
+    blitz["results"].append({
+        "q": question["q"],
+        "answers": list(question["answers"]),
+        "winnerId": winner,
+    })
+    blitz["reveal"] = {
+        "winnerId": winner,
+        "answers": list(question["answers"]),
+        "points": BLITZ_POINTS if winner else 0,
+    }
+    room.phase = "blitz_reveal"
+    room.phase_end_at = now_ms() + BLITZ_REVEAL_SECONDS * 1000
+    schedule_room_timer_locked(room, BLITZ_REVEAL_SECONDS, on_blitz_reveal_timeout)
+
+
+def finish_blitz_locked(room):
+    cancel_room_timer_locked(room)
+    room.phase = "result"
+    room.phase_end_at = None
+    room.outcome = "blitz_done"
+
+
+def advance_blitz_locked(room):
+    if room.phase != "blitz_reveal" or not room.blitz:
+        return False
+    if room.blitz["index"] + 1 < len(room.blitz["questions"]):
+        room.blitz["index"] += 1
+        start_blitz_question_locked(room)
+    else:
+        finish_blitz_locked(room)
+    return True
+
+
+def on_blitz_timeout(room):
+    if room.phase == "blitz" and room.blitz:
+        blitz_reveal_locked(room, None)
+        broadcast_locked(room)
+
+
+def on_blitz_reveal_timeout(room):
+    if room.phase == "blitz_reveal" and room.blitz:
+        advance_blitz_locked(room)
+        broadcast_locked(room)
+
+
+# ---------- «Данетка» ----------
+
+
+def start_riddle_locked(room):
+    pool = [item for item in RIDDLES if item["q"] not in room.recent_riddles]
+    if not pool:
+        room.recent_riddles = []
+        pool = list(RIDDLES)
+    item = random.choice(pool)
+    room.recent_riddles.append(item["q"])
+    if len(room.recent_riddles) > len(RIDDLES):
+        room.recent_riddles = room.recent_riddles[-len(RIDDLES):]
+    room.riddle = {"q": item["q"], "a": item["a"]}
+    room.deltas = {pid: 0 for pid in room.order}
+    room.phase = "riddle"
+    room.phase_end_at = None
+
+
+def finish_riddle_locked(room):
+    cancel_room_timer_locked(room)
+    room.phase = "result"
+    room.phase_end_at = None
+    room.outcome = "riddle_revealed"
+
+
+# ---------- «Фанты» ----------
+
+
+def start_fanta_locked(room):
+    count = min(FANTA_ROUND_TASKS, len(FANTA_TASKS))
+    room.fanta = {
+        "tasks": random.sample(FANTA_TASKS, count),
+        "index": 0,
+        "playerId": None,
+        "reveal": None,
+        "results": [],
+    }
+    room.deltas = {pid: 0 for pid in room.order}
+    start_fanta_task_locked(room)
+
+
+def start_fanta_task_locked(room):
+    fanta = room.fanta
+    fanta["reveal"] = None
+    pool = list(room.order)
+    if len(pool) > 1 and fanta.get("lastPlayerId") in pool:
+        pool = [pid for pid in pool if pid != fanta["lastPlayerId"]]
+    player_id = random.choice(pool)
+    fanta["playerId"] = player_id
+    fanta["lastPlayerId"] = player_id
+    room.phase = "fanta"
+    room.phase_end_at = now_ms() + FANTA_SECONDS * 1000
+    schedule_room_timer_locked(room, FANTA_SECONDS, on_fanta_timeout)
+
+
+def fanta_resolve_locked(room, done):
+    if room.phase != "fanta" or not room.fanta:
+        raise ActionError("Фант уже закрыт.")
+    cancel_room_timer_locked(room)
+    fanta = room.fanta
+    task = fanta["tasks"][fanta["index"]]
+    player_id = fanta["playerId"]
+    done = bool(done)
+    if done and player_id in room.players:
+        room.players[player_id]["score"] += 1
+        room.deltas[player_id] = room.deltas.get(player_id, 0) + 1
+    result = {"task": task, "playerId": player_id, "done": done}
+    fanta["reveal"] = result
+    fanta["results"].append(result)
+    room.phase = "fanta_reveal"
+    room.phase_end_at = now_ms() + FANTA_REVEAL_SECONDS * 1000
+    schedule_room_timer_locked(room, FANTA_REVEAL_SECONDS, on_fanta_reveal_timeout)
+
+
+def finish_fanta_locked(room):
+    cancel_room_timer_locked(room)
+    room.phase = "result"
+    room.phase_end_at = None
+    room.outcome = "fanta_done"
+
+
+def advance_fanta_locked(room):
+    if room.phase != "fanta_reveal" or not room.fanta:
+        return False
+    if room.fanta["index"] + 1 < len(room.fanta["tasks"]):
+        room.fanta["index"] += 1
+        start_fanta_task_locked(room)
+    else:
+        finish_fanta_locked(room)
+    return True
+
+
+def on_fanta_timeout(room):
+    if room.phase == "fanta" and room.fanta:
+        fanta_resolve_locked(room, False)
+        broadcast_locked(room)
+
+
+def on_fanta_reveal_timeout(room):
+    if room.phase == "fanta_reveal" and room.fanta:
+        advance_fanta_locked(room)
+        broadcast_locked(room)
+
+
 def on_discussion_timeout(room):
     if room.phase != "discuss":
         return
@@ -1041,6 +1894,10 @@ def handle_player_offline_locked(room, pid):
         maybe_finish_writing_locked(room)
     elif room.phase == "battle_vote":
         maybe_finish_battle_locked(room)
+    elif room.phase == "quiz":
+        maybe_reveal_quiz_locked(room)
+    elif room.phase == "who_vote":
+        maybe_reveal_who_locked(room)
 
 
 def remove_player_locked(room, pid, notify=None):
@@ -1061,6 +1918,13 @@ def cancel_and_clear_round_locked(room):
     cancel_room_timer_locked(room)
     room.secret = None
     room.battle = None
+    room.crocodile = None
+    room.quiz = None
+    room.letters = None
+    room.who = None
+    room.blitz = None
+    room.riddle = None
+    room.fanta = None
     room.spy_id = None
     room.roles_ready = set()
     room.round_order = []
@@ -1158,14 +2022,22 @@ def action_set_packs_locked(payload):
     raw = payload.get("packs")
     if not isinstance(raw, list):
         raise ActionError("Некорректный список тем.")
-    double = room.game == "double"
-    known = DOUBLE_PACKS_BY_ID if double else PACKS_BY_ID
+    if room.game == "double":
+        known = DOUBLE_PACKS_BY_ID
+    elif room.game == "crocodile":
+        known = EXPLAIN_PACKS_BY_ID
+    elif room.game == "spy":
+        known = PACKS_BY_ID
+    else:
+        raise ActionError("У этой игры нет выбора тем.")
     chosen = {str(item) for item in raw if str(item) in known}
     if not chosen:
         raise ActionError("Выбери хотя бы одну тему.")
     ordered = [pack_id for pack_id in known if pack_id in chosen]
-    if double:
+    if room.game == "double":
         room.double_packs = ordered
+    elif room.game == "crocodile":
+        room.crocodile_packs = ordered
     else:
         room.packs = ordered
     broadcast_locked(room)
@@ -1284,7 +2156,9 @@ def action_start_game_locked(payload):
         player["score"] = 0
     room.round = 0
     room.last_spy_id = None
+    room.last_explainer_id = None
     room.recent_words = []
+    room.recent_riddles = []
     start_round_locked(room)
     broadcast_locked(room)
     return {"ok": True}
@@ -1314,10 +2188,19 @@ def action_chat_send_locked(payload):
             raise ActionError("Чат откроется, когда начнётся обсуждение.")
         if room.phase.startswith("battle"):
             raise ActionError("Чат откроется после выступлений.")
+        if room.phase in ("quiz", "quiz_reveal"):
+            raise ActionError("Сейчас идёт викторина — чат недоступен.")
+        if room.phase in ("who_vote", "who_reveal", "fanta", "fanta_reveal"):
+            raise ActionError("Сейчас не до чата — эта игра идёт без переписки.")
         raise ActionError("Сейчас чат недоступен — дождись конца последнего шанса шпиона.")
     text = sanitize_chat_text(payload.get("text"))
     if not text:
         raise ActionError(f"Сообщение должно быть от 1 до {CHAT_MAX_LEN} символов.")
+
+    if room.phase == "crocodile" and room.crocodile:
+        c = room.crocodile
+        if pid == c["explainer_id"] and contains_word(text, c["word"]):
+            raise ActionError("Нельзя называть загаданное слово!")
 
     room.chat_seq += 1
     message = {
@@ -1332,6 +2215,20 @@ def action_chat_send_locked(payload):
     room.chat.append(message)
     if len(room.chat) > CHAT_HISTORY_LIMIT:
         room.chat = room.chat[-CHAT_HISTORY_LIMIT:]
+
+    if room.phase == "crocodile" and room.crocodile:
+        c = room.crocodile
+        if pid != c["explainer_id"] and c["guesser_id"] is None and contains_word(text, c["word"]):
+            c["guesser_id"] = pid
+            finish_crocodile_locked(room, "crocodile_guessed")
+    elif room.phase == "letters" and room.letters:
+        word = room.letters["words"][room.letters["index"]]
+        if contains_word(text, word):
+            letters_reveal_locked(room, pid)
+    elif room.phase == "blitz" and room.blitz:
+        question = room.blitz["questions"][room.blitz["index"]]
+        if any(contains_word(text, answer) for answer in question["answers"]):
+            blitz_reveal_locked(room, pid)
 
     broadcast_locked(room)
     return {"ok": True, "message": message}
@@ -1388,6 +2285,122 @@ def action_spy_guess_locked(payload):
     room.guess_timed_out = False
     outcome = "spy_win_guess" if room.guess_correct else "locals_win"
     finish_round_locked(room, outcome)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_crocodile_skip_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Пропустить слово может только хост.")
+    if room.phase != "crocodile":
+        raise ActionError("Сейчас нечего пропускать.")
+    finish_crocodile_locked(room, "crocodile_skip")
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_quiz_answer_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase != "quiz" or not room.quiz:
+        raise ActionError("Вопрос уже закрыт.")
+    if pid in room.quiz["answers"]:
+        raise ActionError("Ты уже ответил на этот вопрос.")
+    choice = payload.get("choice")
+    options = room.quiz["questions"][room.quiz["index"]]["options"]
+    if type(choice) is not int or not 0 <= choice < len(options):
+        raise ActionError("Такого варианта ответа нет.")
+    elapsed = max(0, now_ms() - room.quiz["started_at"])
+    room.quiz["answers"][pid] = {"choice": choice, "ms": elapsed}
+    maybe_reveal_quiz_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_quiz_next_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Следующий вопрос запускает хост.")
+    if room.phase != "quiz_reveal" or not room.quiz:
+        raise ActionError("Сейчас не экран ответа.")
+    advance_quiz_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_letters_next_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Следующее слово запускает хост.")
+    if room.phase != "letters_reveal" or not room.letters:
+        raise ActionError("Сейчас не экран ответа.")
+    advance_letters_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_who_vote_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase != "who_vote" or not room.who:
+        raise ActionError("Голосование уже закрыто.")
+    target = payload.get("target")
+    if target == pid:
+        raise ActionError("Голосовать за себя нельзя.")
+    if not isinstance(target, str) or target not in room.players:
+        raise ActionError("Игрок не найден.")
+    room.who["votes"][pid] = target
+    maybe_reveal_who_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_who_next_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Следующий вопрос запускает хост.")
+    if room.phase != "who_reveal" or not room.who:
+        raise ActionError("Сейчас не экран итога.")
+    advance_who_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_blitz_next_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Следующий вопрос запускает хост.")
+    if room.phase != "blitz_reveal" or not room.blitz:
+        raise ActionError("Сейчас не экран ответа.")
+    advance_blitz_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_riddle_reveal_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Ответ открывает хост.")
+    if room.phase != "riddle" or not room.riddle:
+        raise ActionError("Сейчас не данетка.")
+    finish_riddle_locked(room)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_fanta_done_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    if room.phase != "fanta" or not room.fanta:
+        raise ActionError("Фант уже закрыт.")
+    done = payload.get("done") is True
+    current = room.fanta["playerId"]
+    if pid != current:
+        if not (pid == room.host_id and not done):
+            raise ActionError("Этот фант выполняет другой игрок.")
+    fanta_resolve_locked(room, done)
+    broadcast_locked(room)
+    return {"ok": True}
+
+
+def action_fanta_next_locked(payload):
+    room, pid = require_room_player_locked(payload)
+    require_host_locked(room, pid, "Следующий фант запускает хост.")
+    if room.phase != "fanta_reveal" or not room.fanta:
+        raise ActionError("Сейчас не экран фанта.")
+    advance_fanta_locked(room)
     broadcast_locked(room)
     return {"ok": True}
 
@@ -1462,6 +2475,16 @@ ACTIONS = {
     "battle_write": action_battle_write_locked,
     "battle_cheer": action_battle_cheer_locked,
     "battle_vote": action_battle_vote_locked,
+    "crocodile_skip": action_crocodile_skip_locked,
+    "quiz_answer": action_quiz_answer_locked,
+    "quiz_next": action_quiz_next_locked,
+    "letters_next": action_letters_next_locked,
+    "who_vote": action_who_vote_locked,
+    "who_next": action_who_next_locked,
+    "blitz_next": action_blitz_next_locked,
+    "riddle_reveal": action_riddle_reveal_locked,
+    "fanta_done": action_fanta_done_locked,
+    "fanta_next": action_fanta_next_locked,
     "start_game": action_start_game_locked,
     "chat_send": action_chat_send_locked,
     "ready": action_ready_locked,
