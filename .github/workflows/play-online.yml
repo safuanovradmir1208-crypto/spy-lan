@@ -1,0 +1,74 @@
+name: Играть онлайн
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: play-online
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Тесты
+        run: python3 -m unittest discover -s tests
+
+      - name: Скачать cloudflared
+        run: |
+          curl -fsSL -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x cloudflared
+          ./cloudflared --version
+
+      - name: Запустить игру и туннель
+        run: |
+          set -euo pipefail
+          URL=""
+          for attempt in 1 2 3; do
+            ./cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8080 > tunnel.log 2>&1 &
+            TUNNEL_PID=$!
+            for _ in $(seq 1 45); do
+              grep -q "Registered tunnel connection" tunnel.log && break
+              kill -0 "$TUNNEL_PID" 2>/dev/null || break
+              sleep 1
+            done
+            URL=$(grep -Eo 'https://[a-z0-9-]+\.trycloudflare\.com' tunnel.log | head -n1 || true)
+            if [ -n "$URL" ] && grep -q "Registered tunnel connection" tunnel.log; then break; fi
+            kill "$TUNNEL_PID" 2>/dev/null || true
+            wait "$TUNNEL_PID" 2>/dev/null || true
+            URL=""
+          done
+          if [ -z "$URL" ]; then
+            echo "Не удалось поднять туннель"
+            tail -n 40 tunnel.log
+            exit 1
+          fi
+
+          PUBLIC_URL="$URL" python3 server.py --port 8080 > server.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" "$TUNNEL_PID" 2>/dev/null || true' EXIT
+          sleep 3
+          curl -fsS -o /dev/null "http://127.0.0.1:8080/"
+
+          {
+            echo "### 🎉 Игра запущена"
+            echo ""
+            echo "**Ссылка для всех: $URL**"
+            echo ""
+            echo "Хост открывает ссылку, создаёт комнату и раздаёт друзьям 4-буквенный код."
+            echo "Сервер живёт до 6 часов или до ручной остановки запуска."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "ИГРА ЗАПУЩЕНА: $URL"
+
+          while kill -0 "$SERVER_PID" 2>/dev/null && kill -0 "$TUNNEL_PID" 2>/dev/null; do
+            sleep 30
+          done
+          echo "Сервер или туннель остановился"
+          tail -n 30 server.log tunnel.log || true
+          exit 1
